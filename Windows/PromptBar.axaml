@@ -1,0 +1,40 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Glint.Windows.PromptBar"
+        Width="820" Height="56"
+        TransparencyLevelHint="Transparent"
+        Background="Transparent"
+        SystemDecorations="None"
+        ShowInTaskbar="False"
+        Topmost="True"
+        CanResize="False"
+        FontFamily="Segoe UI">
+  <Border x:Name="Root"
+          CornerRadius="14"
+          Background="#F4161620"
+          BorderBrush="#30FFFFFF"
+          BorderThickness="1"
+          BoxShadow="0 12 40 0 #78000000">
+    <Grid Margin="18,0,16,0" ColumnDefinitions="Auto,*" ColumnSpacing="12">
+      <TextBlock x:Name="EffortIcon" Text="✦" FontSize="18.75" Foreground="#7AA2F7" VerticalAlignment="Center"/>
+      <Grid Grid.Column="1">
+        <TextBox x:Name="Input"
+                 Background="Transparent"
+                 BorderThickness="0"
+                 BorderBrush="Transparent"
+                 FontSize="18.75"
+                 Foreground="#E8EAF2"
+                 Padding="0"
+                 VerticalContentAlignment="Center"
+                 CaretBrush="#7AA2F7"
+                 SelectionBrush="#447AA2F7"/>
+        <TextBlock x:Name="Placeholder"
+                   Text="Ask Glint anything…  (↵ run · esc close)"
+                   FontSize="17.5"
+                   Foreground="#6E7488"
+                   VerticalAlignment="Center"
+                   IsHitTestVisible="False"/>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

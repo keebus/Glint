@@ -1,0 +1,74 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Glint.Windows.ResponseWindow"
+        Width="820" Height="620"
+        TransparencyLevelHint="Transparent"
+        Background="Transparent"
+        SystemDecorations="None"
+        ShowInTaskbar="False"
+        Topmost="True"
+        CanResize="False"
+        FontFamily="Segoe UI">
+  <Window.Styles>
+    <Style Selector="Button.ghost">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="#9AA0B5"/>
+      <Setter Property="Padding" Value="10,5"/>
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="FontSize" Value="15"/>
+    </Style>
+  </Window.Styles>
+  <Border x:Name="Root"
+          CornerRadius="14"
+          Background="#F214141E"
+          BorderBrush="#2EFFFFFF"
+          BorderThickness="1"
+          BoxShadow="0 16 48 0 #80000000"
+          PointerPressed="OnRootPointerPressed">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <!-- Header -->
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="18,12,12,8">
+        <StackPanel Spacing="2" VerticalAlignment="Center">
+          <TextBlock x:Name="Subtitle" FontSize="14.375" Foreground="#7E8499"
+                     TextTrimming="CharacterEllipsis" MaxLines="1"/>
+        </StackPanel>
+        <Button x:Name="CopyButton" Grid.Column="1" Classes="ghost" Content="Copy" Click="OnCopyClick"/>
+        <Button Grid.Column="2" Classes="ghost" Content="✕" Click="OnCloseClick"/>
+      </Grid>
+
+      <!-- Response transcript (markdown-rendered; text stays selectable) -->
+      <ScrollViewer x:Name="TranscriptScroll" Grid.Row="1"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto"
+                    Background="Transparent">
+        <StackPanel x:Name="TranscriptBody" Margin="18,4,18,10"/>
+      </ScrollViewer>
+
+      <!-- Prompt box at the bottom: type a follow-up, ↵ continues the session -->
+      <Border Grid.Row="2" Margin="18,6,18,12" CornerRadius="9"
+              Background="#12FFFFFF"
+              BorderBrush="#1FFFFFFF"
+              BorderThickness="1">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="12,4">
+          <TextBlock x:Name="EffortIcon" Text="❯" FontSize="17.5" FontWeight="SemiBold"
+                     Foreground="#7AA2F7" VerticalAlignment="Center"/>
+          <TextBox x:Name="Prompt" Grid.Column="1"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   BorderBrush="Transparent"
+                   FontSize="17.5"
+                   MinHeight="26"
+                   VerticalContentAlignment="Center"
+                   Foreground="#E8EAF2"
+                   Padding="0"
+                   AcceptsReturn="False"
+                   TextWrapping="Wrap"
+                   Watermark="Ask anything..."
+                   CaretBrush="#7AA2F7"
+                   SelectionBrush="#447AA2F7"/>
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</Window>

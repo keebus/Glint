@@ -1,0 +1,47 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Glint.Windows.ProgressOverlay"
+        Width="820"
+        SizeToContent="Height"
+        TransparencyLevelHint="Transparent"
+        Background="Transparent"
+        SystemDecorations="None"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        CanResize="False"
+        FontFamily="Segoe UI">
+  <Border x:Name="Root"
+          CornerRadius="12"
+          Background="#E814141E"
+          BorderBrush="#26FFFFFF"
+          BorderThickness="1"
+          BoxShadow="0 8 28 0 #70000000"
+          Padding="16,12"
+          Tapped="OnRootTapped"
+          PointerPressed="OnRootPointerPressed">
+    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto"
+          ColumnSpacing="11" RowSpacing="5" VerticalAlignment="Center">
+      <!-- Progress mode -->
+      <Ellipse x:Name="Pulse" Grid.Row="0" Grid.Column="0"
+               Width="9" Height="9" Fill="#7AA2F7" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Status" Grid.Row="0" Grid.Column="1"
+               Text="Thinking…" FontSize="16.25" Foreground="#C9CEDF"
+               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="StreamText" Grid.Row="1" Grid.Column="1"
+               FontSize="14.375" Foreground="#78809A"
+               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+               IsVisible="False"/>
+      <!-- Summary mode -->
+      <!-- IsHitTestVisible=False so taps pass through to the root border
+           (left-click opens the session, right-click dismisses). -->
+      <StackPanel x:Name="SummaryHost" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2"
+                  IsVisible="False" IsHitTestVisible="False"/>
+      <TextBlock x:Name="SummaryHint" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+               FontSize="13.125" Foreground="#5E6580"
+               Text="Click or ↵ to open the session"
+               HorizontalAlignment="Right"
+               IsVisible="False"/>
+    </Grid>
+  </Border>
+</Window>
