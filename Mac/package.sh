@@ -29,10 +29,13 @@ cp Assets/Glint.icns "$contents/Resources/"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${tag#v}" "$contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${tag#v}" "$contents/Info.plist"
 
-# Keep managed assemblies inside the app hosts so Contents/MacOS contains only signed Mach-O code.
-publish_args=(-c Release -r "$rid" --self-contained true -m:1 -p:PublishSingleFile=true -p:DebugType=none -o "$bin")
+# Single-file hosts bundle their managed assemblies and runtime configuration.
+# Copy only Mach-O executables and dylibs into Contents/MacOS for signing.
+publish="$stage/publish"
+publish_args=(-c Release -r "$rid" --self-contained true -m:1 -p:PublishSingleFile=true -p:DebugType=none -o "$publish")
 dotnet publish Glint.Cli/Glint.Cli.csproj "${publish_args[@]}"
 dotnet publish Glint.csproj "${publish_args[@]}" --no-restore
+cp "$publish/Glint" "$publish/Glint.Cli" "$publish/"*.dylib "$bin/"
 for binary in Glint Glint.Cli libGlintMac.dylib; do
     xcrun lipo "$bin/$binary" -verify_arch "$arch"
 done

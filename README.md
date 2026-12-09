@@ -91,7 +91,7 @@ Each path takes 2–128 points. Glint holds the selected button for one path and
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). On macOS, also install the Xcode command line tools.
 
 - **Windows.** Run `dotnet build -c Release -m:1`, then open `bin\Release\net10.0\Glint.exe`.
-- **macOS.** Run `dotnet build -c Release -m:1`, then run `./bin/Release/net10.0/Glint`. To produce a self-contained app bundle and ZIP, run `bash Mac/package.sh v0.2.1 osx-arm64` on Apple silicon or use `osx-x64` on an Intel Mac.
+- **macOS.** Run `dotnet build -c Release -m:1`, then run `./bin/Release/net10.0/Glint`. To produce a self-contained app bundle and ZIP, run `bash Mac/package.sh v0.2.2 osx-arm64` on Apple silicon or use `osx-x64` on an Intel Mac.
 
 ## Repository layout
 

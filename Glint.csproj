@@ -10,7 +10,7 @@
     <AssemblyName>Glint</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <Description>Glint — quick-run agent for Windows and macOS</Description>
   </PropertyGroup>
 
