@@ -117,7 +117,7 @@ public static partial class BuiltinTools
         sb.AppendLine(string.IsNullOrWhiteSpace(stdout) ? "(empty)" : Strings.Trunc(stdout.TrimEnd(), MaxShellOutput));
         sb.AppendLine("--- stderr ---");
         sb.AppendLine(string.IsNullOrWhiteSpace(stderr) ? "(empty)" : Strings.Trunc(stderr.TrimEnd(), MaxShellOutput));
-        return new ToolResult(sb.ToString().TrimEnd(), timedOut);
+        return new ToolResult(sb.ToString().TrimEnd(), timedOut || exitCode != 0);
     }
 
     // ---- open_path ----

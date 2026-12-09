@@ -53,8 +53,8 @@ public partial class SessionWindow : Window
     private TaskCompletionSource<bool>? _providerConfirmation;
     private PointerPressedEventArgs? _headerPress;
 
-    public event Action<string>? Submitted;
-    public event Action<string>? ContinueSubmitted;
+    internal event Action<PromptSubmission>? Submitted;
+    internal event Action<PromptSubmission>? ContinueSubmitted;
     public event Action? OpenRequested;
     public event Action? DockRequested;
     public event Action? EscapePressed;
@@ -113,7 +113,7 @@ public partial class SessionWindow : Window
         Deactivated += (_, _) =>
         {
             _glare.Stop();
-            if (IsPromptOpen) Close();
+            if (IsPromptOpen && !PromptPane.IsPickingFiles) Close();
         };
         Closing += (_, _) => _closing = true;
         Closed += (_, _) =>
@@ -171,14 +171,14 @@ public partial class SessionWindow : Window
         ShowView(View.Prompt);
     }
 
-    public void BeginRun(string prompt, bool continuation, string status)
+    internal void BeginRun(string prompt, RunActivity activity, bool continuation, string status)
     {
         _status = status;
         _stream.Clear();
 
         if (continuation)
         {
-            ConversationPane.BeginRun(prompt, status);
+            ConversationPane.BeginRun(prompt, activity, status);
         }
         else
         {
@@ -226,11 +226,11 @@ public partial class SessionWindow : Window
         ShowView(View.Summary);
     }
 
-    public void ShowConversation(string prompt, string transcript, IReadOnlyList<TurnStats?> stats,
-        bool running)
+    internal void ShowConversation(string prompt, IReadOnlyList<TranscriptExchange> transcript,
+        RunActivity? activity)
     {
-        ConversationPane.Present(prompt, transcript, stats);
-        if (running) ConversationPane.BeginRun(prompt, _status, _stream.ToString());
+        ConversationPane.Present(prompt, transcript);
+        if (activity is not null) ConversationPane.BeginRun(prompt, activity, _status, _stream.ToString());
         RestoreConversation();
     }
 
@@ -250,8 +250,10 @@ public partial class SessionWindow : Window
         ShowView(View.Progress);
     }
 
-    public void UpdateTranscript(string prompt, string transcript, IReadOnlyList<TurnStats?> stats) =>
-        ConversationPane.UpdateTranscript(prompt, transcript, stats);
+    internal void UpdateTranscript(string prompt, IReadOnlyList<TranscriptExchange> transcript) =>
+        ConversationPane.UpdateTranscript(prompt, transcript);
+
+    internal void RefreshActivity() => ConversationPane.RefreshActivity();
 
     public void ResetConversation(bool stoppingRun)
     {
@@ -265,7 +267,6 @@ public partial class SessionWindow : Window
     }
 
     public void SetTitle(string title) => ConversationPane.SetTitle(title);
-    public void ShowCancelled() => ConversationPane.ShowCancelled();
     public void EndRun() => ConversationPane.EndRun();
 
     public async Task<bool> ConfirmProviderStartAsync(string providerName)

@@ -19,10 +19,9 @@ public partial class App
 
         private CancellationTokenSource? _run;
         private CancellationTokenSource? _titleRequest;
+        private readonly List<TranscriptExchange> _transcript = [];
         private string? _runPrompt;
-        private string _lastPrompt = "";
-        private string _transcript = "";
-        private readonly List<TurnStats?> _exchangeStats = new();
+        private RunActivity? _runActivity;
         private bool _debugNoteShown;
         private bool _resetPending;
         private bool _titleRequested;
@@ -50,6 +49,7 @@ public partial class App
             _runner.StatusChanged += status => PostRunUpdate(() => _window.SetStatus(status));
             _runner.DeltaText += delta => PostRunUpdate(() => _window.AppendStream(delta));
             _runner.StreamReset += () => PostRunUpdate(_window.ClearStream);
+            _runner.ToolActivityChanged += RecordActivity;
 
             _window.Submitted += Submit;
             _window.ContinueSubmitted += Submit;
@@ -86,9 +86,7 @@ public partial class App
             titleRequest?.Cancel();
             _titleRequested = false;
             _runner.BeginSession();
-            _lastPrompt = "";
-            _transcript = "";
-            _exchangeStats.Clear();
+            _transcript.Clear();
             _debugNoteShown = false;
             _restoreDockedConversation = false;
             _summary = ("", "New conversation");
@@ -110,9 +108,9 @@ public partial class App
             }
         }
 
-        private void Submit(string prompt)
+        private void Submit(PromptSubmission submission)
         {
-            if (!_closed && _run is null) _ = RunAsync(prompt, continuation: IsExpanded);
+            if (!_closed && _run is null) _ = RunAsync(submission, continuation: IsExpanded);
         }
 
         private void SwitchModel()
@@ -144,8 +142,8 @@ public partial class App
                 _window.RestoreConversation();
             }
             else
-                _window.ShowConversation(_runPrompt ?? _lastPrompt, _transcript, _exchangeStats,
-                    running: _run is not null);
+                _window.ShowConversation(_runPrompt ?? _transcript.LastOrDefault()?.Prompt ?? "",
+                    _transcript, _runActivity);
         }
 
         private void Dock()
@@ -172,6 +170,13 @@ public partial class App
             });
         }
 
+        private void RecordActivity(ToolActivity step)
+        {
+            if (_closed || _resetPending || _runActivity is null) return;
+            _runActivity.Record(step);
+            if (IsExpanded) _window.RefreshActivity();
+        }
+
         private async Task BeforeComputerUseAsync(CancellationToken ct)
         {
             if (!_hasComputer)
@@ -184,21 +189,28 @@ public partial class App
             _app.ShowComputerFrame(this);
         }
 
-        private async Task RunAsync(string prompt, bool continuation)
+        private async Task RunAsync(PromptSubmission submission, bool continuation)
         {
             var connection = _connection;
+            var prompt = submission.Text;
             var command = prompt.StartsWith('$') ? prompt[1..] : null;
             var (runPrompt, effort) = command is null
                 ? PromptEffort.Split(prompt)
                 : ("$ " + command.Trim(), "");
+            var modelPrompt = runPrompt;
+            if (submission.Attachments.Count > 0)
+                runPrompt += "\n\nAttachments: " + string.Join(", ", submission.Attachments.Select(file => file.Name));
             using var run = new CancellationTokenSource();
             _run = run;
             _runPrompt = runPrompt;
+            var activity = new RunActivity();
+            _runActivity = activity;
             if (_debugLog is not null) _debugLogPath ??= _getLogPath(_debugLog);
 
             try
             {
-                _window.BeginRun(runPrompt, continuation, command is null ? "Thinking…" : "Running command…");
+                _window.BeginRun(runPrompt, activity, continuation,
+                    command is null ? "Thinking…" : "Running command…");
                 if (command is null && connection.Launcher is { } provider)
                 {
                     _window.SetStatus($"Checking {provider.Name}…");
@@ -219,22 +231,22 @@ public partial class App
                 if (command is not null)
                 {
                     _debugLog?.User(runPrompt);
-                    var result = await BuiltinTools.ExecuteShellAsync(command, _workdir, run.Token);
+                    var result = await RunShellAsync(command, run.Token);
                     final = result.Text;
                     _debugLog?.Final(final);
                 }
                 else
                 {
                     _debugLog?.Note($"Model for this turn: {connection.Endpoint.Model} ({connection.Endpoint.BaseUrl})");
-                    final = await _runner.RunAsync(connection.Client, runPrompt, run.Token, effort);
+                    final = await _runner.RunAsync(connection.Client, modelPrompt, run.Token, effort, submission.Attachments);
                     stats = _runner.LastResponseStats;
                 }
                 if (_closed || _resetPending) return;
 
                 if (command is not null) _runner.AppendShellExchange(command, final);
-                AppendExchange(runPrompt, command is null ? final : MarkdownRenderer.LiteralBlock(final), stats);
+                AppendExchange(runPrompt, command is null ? final : MarkdownRenderer.LiteralBlock(final), stats, activity);
                 if (IsExpanded)
-                    _window.UpdateTranscript(runPrompt, _transcript, _exchangeStats);
+                    _window.UpdateTranscript(runPrompt, _transcript);
                 var excerpt = Strings.Excerpt(final, 320);
                 ReportSummary(SummaryWithLogPath(command is null ? excerpt : MarkdownRenderer.LiteralBlock(excerpt)),
                     runPrompt.ReplaceLineEndings(" "));
@@ -248,9 +260,12 @@ public partial class App
             catch (OperationCanceledException)
             {
                 if (_closed || _resetPending) return;
-                if (IsExpanded) _window.ShowCancelled();
                 if (IsExpanded || run.IsCancellationRequested)
+                {
+                    AppendExchange(runPrompt, "(run cancelled)", null, activity);
+                    if (IsExpanded) _window.UpdateTranscript(runPrompt, _transcript);
                     ReportSummary("Run cancelled.", runPrompt.ReplaceLineEndings(" "));
+                }
                 else
                     Close();
             }
@@ -258,15 +273,16 @@ public partial class App
             {
                 if (_closed || _resetPending) return;
 
-                AppendExchange(runPrompt, $"Glint run failed.\n\n{ex.Message}", stats: null);
+                AppendExchange(runPrompt, $"Glint run failed.\n\n{ex.Message}", null, activity);
                 if (IsExpanded)
-                    _window.UpdateTranscript(runPrompt, _transcript, _exchangeStats);
+                    _window.UpdateTranscript(runPrompt, _transcript);
                 ReportSummary(SummaryWithLogPath(Strings.Excerpt(ex.Message, 260)), "Run failed");
             }
             finally
             {
                 _run = null;
                 _runPrompt = null;
+                _runActivity = null;
                 _resetPending = false;
                 if (!_closed) _window.EndRun();
                 if (_hasComputer)
@@ -280,16 +296,36 @@ public partial class App
             }
         }
 
-        private void AppendExchange(string prompt, string response, TurnStats? stats)
+        private async Task<ToolResult> RunShellAsync(string command, CancellationToken ct)
         {
-            _lastPrompt = prompt;
-            _transcript = Transcript.AppendExchange(_transcript, prompt, response);
-            _exchangeStats.Add(stats);
+            string label = "PowerShell: " + Strings.Summarize(command, 160);
+            RecordActivity(new(label, ToolActivityState.Running));
+            try
+            {
+                var result = await BuiltinTools.ExecuteShellAsync(command, _workdir, ct);
+                RecordActivity(ToolActivity.Finished(label, result));
+                return result;
+            }
+            catch (OperationCanceledException)
+            {
+                RecordActivity(new(label, ToolActivityState.Interrupted));
+                throw;
+            }
+            catch (Exception ex)
+            {
+                RecordActivity(new(label, ToolActivityState.Failed, Strings.Excerpt(ex.Message, 240)));
+                throw;
+            }
+        }
+
+        private void AppendExchange(string prompt, string response, TurnStats? stats, RunActivity activity)
+        {
             if (_debugLogPath is not null && !_debugNoteShown)
             {
                 _debugNoteShown = true;
-                _transcript += $"\n\n— debug log: `{_debugLogPath}`";
+                response += $"\n\n— debug log: `{_debugLogPath}`";
             }
+            _transcript.Add(new(prompt, response, stats, activity));
         }
 
         private async Task GenerateTitleAsync(LlmClient client, string prompt, string response)

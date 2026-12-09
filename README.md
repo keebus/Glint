@@ -32,6 +32,8 @@ To start Glint automatically at sign-in, open `shell:startup` with **Win+R** and
 | --- | --- |
 | **Ctrl+Shift+H** | Open a fresh prompt from anywhere. |
 | **Enter** / **Shift+Enter** | Send the prompt or insert a line break. Both composers grow as you type. |
+| **Ctrl+V** | Paste clipboard text into the prompt, or attach a clipboard image. |
+| **Attach** | Pick image or text files. Click an attachment to remove it before sending. |
 | **Ctrl+Tab** | Cycle through configured models and save the selection for future sessions and CLI runs. The current conversation uses it on the next request. |
 | **Click the card** | Expand the conversation, including while a reply is streaming. |
 | **Drag / double-click the header** | Move the expanded window or dock it at the top. An active request continues while docked. |
@@ -39,6 +41,10 @@ To start Glint automatically at sign-in, open `shell:startup` with **Win+R** and
 | **Esc** | Stop the active request or close an idle session. |
 
 Prefix a prompt with `!`, `!!`, or `!!!` to request medium, high, or max reasoning effort. The default is low. Type `$` first to run a PowerShell command directly and include its output in the conversation.
+
+Both composers accept up to four attachments per message. Images can be PNG, JPEG, WebP, or GIF, up to 5 MB each, and require a model that supports image input. UTF-8 text files can be up to 64 KB each. Attachments are sent to the selected model endpoint when you submit and stay in the in-memory conversation for follow-ups. You can also send attachments with an empty prompt.
+
+Open a run's action count in the conversation to see the tools Glint used, short results, and any failures or interrupted steps. Each run keeps its activity in the conversation, including after cancellation.
 
 ## Command line
 

@@ -35,11 +35,12 @@ internal sealed class EffortMarker
         _input.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
     }
 
-    public string? GetSubmission()
+    public string? GetSubmission(string? fallback = null)
     {
         ConsumeMarker();
         var text = _input.Text;
-        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (string.IsNullOrWhiteSpace(text)) text = _commandMode ? null : fallback;
+        if (text is null) return null;
         return _commandMode ? "$" + text : new string('!', _level) + text.Trim();
     }
 

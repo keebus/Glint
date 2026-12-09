@@ -82,7 +82,10 @@ public sealed class ChatMessage
     /// tool ride in a user message right after it.
     /// </summary>
     public static ChatMessage UserContent(string text, ImageAttachment image) =>
-        new("user", text, null, null, [image]);
+        UserContent(text, [image]);
+
+    internal static ChatMessage UserContent(string text, IReadOnlyList<ImageAttachment> images) =>
+        new("user", text, null, null, images);
 
     internal ChatMessageDto ToDto() => new()
     {

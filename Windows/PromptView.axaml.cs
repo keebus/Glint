@@ -1,20 +1,25 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Glint.Services;
 
 namespace Glint.Windows;
 
 public partial class PromptView : UserControl
 {
-    public event Action<string>? Submitted;
+    internal event Action<PromptSubmission>? Submitted;
     internal event Action? ContentSizeChanged;
 
     private readonly EffortMarker _effort;
+    private readonly ComposerAttachments _attachments;
+    internal bool IsPickingFiles => _attachments.IsPickingFiles;
 
     public PromptView()
     {
         InitializeComponent();
         _effort = new EffortMarker(Input, EffortIcon);
+        _attachments = new ComposerAttachments(Input, AttachButton, AttachmentList, AttachmentError);
+        _attachments.Changed += () => ContentSizeChanged?.Invoke();
         Input.TextChanged += (_, _) => ContentSizeChanged?.Invoke();
         Input.AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -37,11 +42,12 @@ public partial class PromptView : UserControl
     {
         Input.Text = "";
         _effort.Reset();
+        _attachments.Clear();
     }
 
     private void Submit()
     {
-        if (_effort.GetSubmission() is { } submission)
+        if (_attachments.GetSubmission(_effort) is { } submission)
             Submitted?.Invoke(submission);
     }
 }

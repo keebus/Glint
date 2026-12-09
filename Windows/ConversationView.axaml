@@ -1,6 +1,50 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Glint.Windows.ConversationView">
+  <UserControl.Styles>
+    <Style Selector="Expander.runActivity">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="MinHeight" Value="0"/>
+      <Setter Property="Margin" Value="0,0,0,8"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <StackPanel>
+            <ToggleButton Classes="activityHeader" HorizontalAlignment="Stretch"
+                          Content="{TemplateBinding Header}"
+                          AutomationProperties.Name="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+            <ContentPresenter Content="{TemplateBinding Content}" IsVisible="{TemplateBinding IsExpanded}"/>
+          </StackPanel>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ToggleButton.activityHeader">
+      <Setter Property="Foreground" Value="#A1B4C7"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusAdorner" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="ActivityHover" Background="Transparent" CornerRadius="4" Padding="0,1,4,1">
+            <Grid ColumnDefinitions="13,*">
+              <Path x:Name="ActivityChevron" Width="10" Height="10"
+                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                    Data="M 3,2 L 6,5 L 3,8" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.25"/>
+              <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}"
+                                VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ToggleButton.activityHeader:checked /template/ Path#ActivityChevron">
+      <Setter Property="Data" Value="M 1.5,3.5 L 4.5,6.5 L 7.5,3.5"/>
+    </Style>
+    <Style Selector="ToggleButton.activityHeader:pointerover /template/ Border#ActivityHover, ToggleButton.activityHeader:focus-visible /template/ Border#ActivityHover">
+      <Setter Property="Background" Value="#172733"/>
+    </Style>
+  </UserControl.Styles>
   <Grid RowDefinitions="Auto,*">
     <Grid x:Name="Header" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10"
           Margin="18,12,12,12" Background="Transparent">
@@ -33,13 +77,20 @@
             <DoubleTransition Property="Opacity" Duration="0:0:0.16"/>
           </Transitions>
         </Border.Transitions>
-        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="12,7">
+        <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" Margin="12,7">
           <TextBlock x:Name="EffortIcon" Text="❯" FontSize="17.5" FontWeight="SemiBold"
                      Foreground="#98ADBF" VerticalAlignment="Center"/>
           <TextBox x:Name="Prompt" Grid.Column="1" Classes="composer"
                    FontSize="17.5" MaxHeight="135" AcceptsReturn="True" TextWrapping="Wrap"
                    ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="Ask a follow-up…"
                    AutomationProperties.Name="Follow-up prompt"/>
+          <Button x:Name="AttachButton" Grid.Column="2" Classes="action" Content="Attach"
+                  VerticalAlignment="Top" ToolTip.Tip="Attach images or text files"/>
+          <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2">
+            <WrapPanel x:Name="AttachmentList" Margin="0,6,0,0" ItemSpacing="6" LineSpacing="4" IsVisible="False"/>
+            <TextBlock x:Name="AttachmentError" Margin="0,4,0,0" FontSize="14" Foreground="#F6BAA7"
+                       TextWrapping="Wrap" IsVisible="False" AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
         </Grid>
       </Border>
     </Border>

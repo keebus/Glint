@@ -10,7 +10,7 @@ namespace Glint.Windows;
 
 public partial class ConversationView : UserControl
 {
-    public event Action<string>? ContinueSubmitted;
+    internal event Action<PromptSubmission>? ContinueSubmitted;
     public event Action? Dismissed;
 
     private static readonly MarkdownStyle TranscriptStyle = new()
@@ -24,34 +24,25 @@ public partial class ConversationView : UserControl
         LinkForeground = Brush.Parse("#92EEFA"),
     };
 
-    // Generated once per session from the conversation; once set it owns the header.
     private string? _title;
-
     private readonly EffortMarker _effort;
-
-    // Inline status line (Thinking…, tool activity) shown at the end of the
-    // transcript while a continued run is in flight — harness style, below the
-    // user's message rather than in the header.
+    private readonly ComposerAttachments _attachments;
     private readonly TextBlock _statusLine;
-    private string? _activeStatus;
+    private readonly ContentControl _liveResponse = new();
 
-    // Source of truth for everything shown in the transcript area. Rendered
-    // as markdown; kept as plain text so Copy hands out the raw source.
-    private string _transcript = "";
-    private int _streamMark;      // end of the stable region (start of the streaming tail)
-    private bool _renderQueued;   // coalesces re-renders during streaming
-
-    // Real generation measurements, one entry per transcript exchange
-    // (parallel to the ❯-delimited exchanges in _transcript). Each entry is
-    // rendered as a small right-aligned tok/s line at the end of its response;
-    // null/missing entries (run in flight, cancelled, endpoint without usage)
-    // show nothing. Supplied by the app — never part of the copied source.
-    private IReadOnlyList<TurnStats?> _exchangeStats = Array.Empty<TurnStats?>();
+    private IReadOnlyList<TranscriptExchange> _transcript = [];
+    private int _renderedExchanges;
+    private StackPanel? _liveExchange;
+    private ActivityView? _liveActivity;
+    private string? _livePrompt;
+    private string _stream = "";
+    private bool _renderQueued;
 
     public ConversationView()
     {
         InitializeComponent();
         _effort = new EffortMarker(Prompt, EffortIcon);
+        _attachments = new ComposerAttachments(Prompt, AttachButton, AttachmentList, AttachmentError);
         Prompt.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
         ComposerHost.SizeChanged += (_, _) =>
         {
@@ -67,35 +58,41 @@ public partial class ConversationView : UserControl
         };
     }
 
-    /// <summary>
-    /// Prepares the transcript and composer for the conversation view.
-    /// <paramref name="exchangeStats"/> carries the per-exchange tok/s
-    /// measurements (parallel to the transcript's exchanges).
-    /// </summary>
-    public void Present(string prompt, string transcript, IReadOnlyList<TurnStats?>? exchangeStats = null)
+    internal void Present(string prompt, IReadOnlyList<TranscriptExchange> transcript)
     {
         Prompt.Text = "";
         Prompt.IsReadOnly = false;
         _effort.Reset();
-        _transcript = transcript ?? "";
-        _streamMark = _transcript.Length;
-        _exchangeStats = exchangeStats ?? Array.Empty<TurnStats?>();
-        RenderTranscript();
-        RestoreHeader(prompt);
+        _attachments.Clear();
+        TranscriptBody.Children.Clear();
+        _renderedExchanges = 0;
+        UpdateTranscript(prompt, transcript);
+        ScrollTranscriptToEnd();
     }
 
-    /// <summary>Refreshes the transcript after a continued run finished.</summary>
-    public void UpdateTranscript(string prompt, string transcript,
-        IReadOnlyList<TurnStats?>? exchangeStats = null)
+    internal void UpdateTranscript(string prompt, IReadOnlyList<TranscriptExchange> transcript)
     {
-        _transcript = transcript ?? "";
-        _streamMark = _transcript.Length;
-        if (exchangeStats is not null) _exchangeStats = exchangeStats;
-        RenderTranscript();
+        bool follow = IsNearEnd;
+        RemoveLiveExchange();
+        _transcript = transcript;
+        for (; _renderedExchanges < transcript.Count; _renderedExchanges++)
+        {
+            var exchange = transcript[_renderedExchanges];
+            var panel = BuildPrompt(exchange.Prompt);
+            bool hasActivity = exchange.Activity.Steps.Count > 0;
+            if (hasActivity)
+            {
+                TightenPromptSpacing(panel);
+                panel.Children.Add(new ActivityView(exchange.Activity));
+            }
+            panel.Children.Add(BuildResponse(exchange.Response, hasActivity));
+            if (exchange.Stats is { } stats) panel.Children.Add(BuildStatsLine(stats));
+            TranscriptBody.Children.Add(panel);
+        }
         RestoreHeader(prompt);
+        if (follow) ScrollTranscriptToEnd();
     }
 
-    /// <summary>Sets the generated conversation title; from then on it owns the header.</summary>
     public void SetTitle(string title)
     {
         _title = title;
@@ -105,8 +102,7 @@ public partial class ConversationView : UserControl
     public void Reset(bool stoppingRun)
     {
         _title = null;
-        ClearStatus();
-        Present("", "");
+        Present("", []);
         Prompt.IsReadOnly = stoppingRun;
     }
 
@@ -116,108 +112,117 @@ public partial class ConversationView : UserControl
         Prompt.Watermark = prompt.Length == 0 ? "Ask Glint anything…" : "Ask a follow-up…";
     }
 
-    // ---- continued runs: everything happens inside this window ----
-
-    /// <summary>Previews the new exchange and locks the prompt while it runs.</summary>
-    public void BeginRun(string prompt, string status = "Thinking…", string stream = "")
+    internal void BeginRun(string prompt, RunActivity activity, string status, string stream = "")
     {
-        _transcript = Transcript.OpenExchange(_transcript, prompt);
-        _streamMark = _transcript.Length;
-        _transcript += stream;
-        _activeStatus = stream.Length == 0 ? status : null;
-        Prompt.IsReadOnly = true;
-        RenderTranscript();
-    }
-
-    /// <summary>Status during a continued run (Thinking…, tool activity…), shown inline at the transcript's end.</summary>
-    public void SetStatus(string status)
-    {
-        _activeStatus = status;
+        _livePrompt = prompt;
+        _stream = stream;
+        _liveExchange = BuildPrompt(prompt);
+        _liveActivity = new ActivityView(activity);
+        if (_liveActivity.IsVisible) TightenPromptSpacing(_liveExchange);
+        _liveExchange.Children.Add(_liveActivity);
+        _liveExchange.Children.Add(_liveResponse);
+        _liveExchange.Children.Add(_statusLine);
         _statusLine.Text = status;
-        if (TranscriptBody.Children.Count == 0 ||
-            !ReferenceEquals(TranscriptBody.Children[^1], _statusLine))
-            TranscriptBody.Children.Add(_statusLine);
+        _statusLine.IsVisible = stream.Length == 0;
+        TranscriptBody.Children.Add(_liveExchange);
+        Prompt.IsReadOnly = true;
+        RenderStream();
         ScrollTranscriptToEnd();
     }
 
-    /// <summary>Streams the model's reply into the transcript as it generates.</summary>
+    public void SetStatus(string status)
+    {
+        if (_liveExchange is null) return;
+        bool follow = IsNearEnd;
+        _statusLine.Text = status;
+        _statusLine.IsVisible = true;
+        if (follow) ScrollTranscriptToEnd();
+    }
+
     public void AppendStream(string delta)
     {
-        _transcript += delta;
-        if (_activeStatus is not null) ClearStatus(); // real output has started
+        if (_liveExchange is null) return;
+        _stream += delta;
+        _statusLine.IsVisible = false;
         QueueRender();
     }
 
-    /// <summary>Drops the streamed tail when a tool round starts.</summary>
     public void ClearStream()
     {
-        if (_transcript.Length > _streamMark)
-            _transcript = _transcript[.._streamMark];
-        RenderTranscript();
+        _stream = "";
+        RenderStream();
     }
 
-    /// <summary>Notes a cancelled run in the transcript.</summary>
-    public void ShowCancelled()
+    internal void RefreshActivity()
     {
-        if (_transcript.Length > _streamMark)
-            _transcript = _transcript[.._streamMark];
-        _transcript += "(run cancelled)\n";
-        _streamMark = _transcript.Length;
-        ClearStatus();
-        RenderTranscript();
-        Subtitle.Text = _title ?? "Cancelled";
+        bool follow = IsNearEnd;
+        if (_liveExchange is not null && _liveActivity is { IsVisible: false })
+            TightenPromptSpacing(_liveExchange);
+        _liveActivity?.Refresh();
+        if (follow) ScrollTranscriptToEnd();
     }
 
-    /// <summary>Unlocks the prompt after a run of any outcome.</summary>
     public void EndRun()
     {
-        ClearStatus();
+        RemoveLiveExchange();
         Prompt.IsReadOnly = false;
     }
 
-    private void ClearStatus()
+    private void RemoveLiveExchange()
     {
-        _activeStatus = null;
-        if (TranscriptBody.Children.Contains(_statusLine))
-            TranscriptBody.Children.Remove(_statusLine);
+        if (_liveExchange is null) return;
+        _liveExchange.Children.Clear();
+        TranscriptBody.Children.Remove(_liveExchange);
+        _liveExchange = null;
+        _liveActivity = null;
+        _livePrompt = null;
+        _stream = "";
+        _liveResponse.Content = null;
     }
 
-    // ---- rendering ----
-
-    private void RenderTranscript()
+    private static StackPanel BuildPrompt(string prompt) => new()
     {
-        TranscriptBody.Children.Clear();
+        Children = { MarkdownRenderer.Render($"❯ {prompt}", TranscriptStyle) },
+    };
 
-        // Render exchange by exchange so each response can carry its own
-        // footer: the real tok/s measurement of the turn that produced it.
-        var exchanges = Transcript.SplitExchanges(_transcript);
-        for (int i = 0; i < exchanges.Count; i++)
+    private static void TightenPromptSpacing(StackPanel exchange)
+    {
+        if (exchange.Children[0] is StackPanel prompt && prompt.Children.LastOrDefault() is { } last)
         {
-            TranscriptBody.Children.Add(MarkdownRenderer.Render(exchanges[i], TranscriptStyle));
-            if (i < _exchangeStats.Count && _exchangeStats[i] is { } stats)
-                TranscriptBody.Children.Add(BuildStatsLine(stats));
+            var margin = last.Margin;
+            last.Margin = new Thickness(margin.Left, margin.Top, margin.Right, 0);
         }
-
-        if (_activeStatus is not null)
-        {
-            _statusLine.Text = _activeStatus;
-            TranscriptBody.Children.Add(_statusLine);
-        }
-        ScrollTranscriptToEnd();
     }
 
-    /// <summary>
-    /// The small right-aligned line at the end of a response: the real
-    /// measured generation speed of that reply — server-reported token count
-    /// over the request's measured wall time.
-    /// </summary>
+    private static StackPanel BuildResponse(string response, bool followsActivity)
+    {
+        var body = MarkdownRenderer.Render(response, TranscriptStyle);
+        if (followsActivity && body.Children.FirstOrDefault() is { } first)
+        {
+            var margin = first.Margin;
+            first.Margin = new Thickness(margin.Left, 0, margin.Right, margin.Bottom);
+        }
+        return body;
+    }
+
+    private bool IsNearEnd =>
+        TranscriptScroll.Extent.Height - TranscriptScroll.Viewport.Height - TranscriptScroll.Offset.Y < 36;
+
+    private void RenderStream()
+    {
+        if (_liveExchange is null) return;
+        bool follow = IsNearEnd;
+        _liveResponse.Content = _stream.Length == 0 ? null : BuildResponse(_stream, _liveActivity?.IsVisible == true);
+        if (follow) ScrollTranscriptToEnd();
+    }
+
     private static TextBlock BuildStatsLine(TurnStats stats)
     {
         double rate = stats.TokensPerSecond;
         string rateText = rate >= 100 ? rate.ToString("F0") : rate.ToString("F1");
         return new TextBlock
         {
-            Text = $"{stats.CompletionTokens:N0} tokens in {stats.Elapsed.TotalSeconds:F1}s · {rateText} tok/s",
+            Text = $"{stats.CompletionTokens:N0} tokens · {stats.Elapsed.TotalSeconds:F1}s · {rateText} tok/s",
             FontSize = 12.75,
             Foreground = Brush.Parse("#A1B4C7"),
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
@@ -225,10 +230,6 @@ public partial class ConversationView : UserControl
         };
     }
 
-    /// <summary>
-    /// Streams arrive in bursts; coalesce them into at most one re-render per
-    /// idle moment so long replies don't rebuild the tree token by token.
-    /// </summary>
     private void QueueRender()
     {
         if (_renderQueued) return;
@@ -236,7 +237,7 @@ public partial class ConversationView : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             _renderQueued = false;
-            RenderTranscript();
+            RenderStream();
         }, DispatcherPriority.Background);
     }
 
@@ -266,7 +267,7 @@ public partial class ConversationView : UserControl
 
     private void Submit()
     {
-        if (Prompt.IsReadOnly || _effort.GetSubmission() is not { } submission) return;
+        if (_attachments.GetSubmission(_effort) is not { } submission) return;
         Prompt.Text = "";
         _effort.Reset();
         FocusInput();
@@ -279,11 +280,15 @@ public partial class ConversationView : UserControl
         {
             var topLevel = TopLevel.GetTopLevel(this);
             if (topLevel?.Clipboard != null)
-                await topLevel.Clipboard.SetTextAsync(_transcript);
+            {
+                var exchanges = _transcript.Select(exchange => exchange.Markdown.TrimEnd());
+                if (_livePrompt is not null) exchanges = exchanges.Append($"❯ {_livePrompt}\n\n{_stream}".TrimEnd());
+                await topLevel.Clipboard.SetTextAsync(string.Join("\n\n", exchanges));
+            }
         }
         catch
         {
-            // clipboard is best effort
+            // Clipboard is best effort.
         }
 
         CopyButton.Content = "Copied ✓";
@@ -291,10 +296,10 @@ public partial class ConversationView : UserControl
         CopyButton.Content = "Copy";
     }
 
-    private void OnCloseClick(object? sender, RoutedEventArgs e) => Dismissed?.Invoke();
-
     private void ScrollTranscriptToEnd()
     {
         Dispatcher.UIThread.Post(() => TranscriptScroll.ScrollToEnd(), DispatcherPriority.Loaded);
     }
+
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => Dismissed?.Invoke();
 }

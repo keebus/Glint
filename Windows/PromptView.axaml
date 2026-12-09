@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Glint.Windows.PromptView">
-  <Grid Margin="18,12" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="14">
+  <Grid Margin="18,12" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14">
     <Border Classes="signalTile" Width="36" Height="36" VerticalAlignment="Top">
       <TextBlock x:Name="EffortIcon" Text="❯" FontSize="18.75" FontWeight="SemiBold"
                  Foreground="#98ADBF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -13,5 +13,12 @@
     <TextBlock x:Name="ModelNotice" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"
                FontSize="14" Foreground="#A1EAF1" IsVisible="False"
                TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+    <Button x:Name="AttachButton" Grid.Column="2" Classes="action" Content="Attach"
+            VerticalAlignment="Top" ToolTip.Tip="Attach images or text files"/>
+    <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2">
+      <WrapPanel x:Name="AttachmentList" Margin="0,6,0,0" ItemSpacing="6" LineSpacing="4" IsVisible="False"/>
+      <TextBlock x:Name="AttachmentError" Margin="0,4,0,0" FontSize="14" Foreground="#F6BAA7"
+                 TextWrapping="Wrap" IsVisible="False" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
   </Grid>
 </UserControl>
