@@ -33,7 +33,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(MacLibrary)' != ''">
     <None Include="$(MacLibrary)" Link="libGlintMac.dylib" CopyToOutputDirectory="PreserveNewest"
-          CopyToPublishDirectory="PreserveNewest" />
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <Target Name="CompileMacDesktop" BeforeTargets="PrepareForBuild" Condition="'$(MacLibrary)' != ''"
           Inputs="Mac/GlintMac.m;Glint.csproj" Outputs="$(MacLibrary)">

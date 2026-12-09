@@ -36,7 +36,7 @@ public static partial class BuiltinTools
             if (string.IsNullOrEmpty(command))
                 return new ToolResult("Error: missing 'command'.", true);
 
-            var cwd = ctx.Resolve(Arg(a, "cwd"));
+            var cwd = ctx.Resolve(StrArg(a, "cwd"));
             int timeout = Math.Clamp(IntArg(a, "timeout_seconds", DefaultShellTimeout), 5, 600);
             return await ExecuteShellAsync(command, cwd, ct, timeout);
         },
