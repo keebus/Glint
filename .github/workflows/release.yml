@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag matching both project versions, such as v0.2.0
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            rid: osx-arm64
+          - runner: macos-15-intel
+            rid: osx-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Package and smoke-test the app bundle
+        env:
+          RID: ${{ matrix.rid }}
+        run: bash Mac/package.sh "$RELEASE_TAG" "$RID"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.rid }}
+          path: artifacts/Glint-${{ env.RELEASE_TAG }}-${{ matrix.rid }}.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows (x64)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Package and smoke-test the GUI and CLI
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid release tag.' }
+          $bin = 'artifacts/win-x64'
+          dotnet publish Glint.Cli/Glint.Cli.csproj -c Release -r win-x64 --self-contained true -m:1 -o $bin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish Glint.csproj -c Release -r win-x64 --self-contained true --no-restore -m:1 -o $bin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = "artifacts/Glint-$env:RELEASE_TAG-win-x64.zip"
+          Compress-Archive -Path "$bin/*" -DestinationPath $zip -CompressionLevel Optimal
+          Expand-Archive -LiteralPath $zip -DestinationPath artifacts/check
+          $expected = 'Glint ' + $env:RELEASE_TAG.Substring(1)
+          $version = & ./artifacts/check/Glint.Cli.exe --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne $expected) { throw 'Packaged CLI version check failed.' }
+          $gui = Start-Process ./artifacts/check/Glint.exe -WindowStyle Hidden -PassThru
+          try {
+            Start-Sleep -Seconds 3
+            $gui.Refresh()
+            if ($gui.HasExited) { throw "Packaged GUI exited early with code $($gui.ExitCode)." }
+          } finally {
+            if (!$gui.HasExited) { $gui | Stop-Process -Force }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: win-x64
+          path: artifacts/Glint-${{ env.RELEASE_TAG }}-win-x64.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish all three archives and their checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="$RELEASE_TAG"
+          archives=("Glint-$tag-win-x64.zip" "Glint-$tag-osx-arm64.zip" "Glint-$tag-osx-x64.zip")
+          (cd artifacts && sha256sum "${archives[@]}" > SHA256SUMS.txt)
+          target=(--target "$GITHUB_SHA")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then target=(--verify-tag); fi
+          gh release create "$tag" "${archives[@]/#/artifacts/}" artifacts/SHA256SUMS.txt \
+            "${target[@]}" --title "Glint $tag" --notes-file "ReleaseNotes/$tag.md"

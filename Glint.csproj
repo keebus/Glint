@@ -5,13 +5,13 @@
          terminal blocking. Headless runs live in Glint.Cli.exe (console
          subsystem), which references this project. -->
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Glint</RootNamespace>
     <AssemblyName>Glint</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.0</Version>
-    <Description>Glint — universal quick-run agent for Windows</Description>
+    <Version>0.2.0</Version>
+    <Description>Glint — quick-run agent for Windows and macOS</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,5 +27,18 @@
   <ItemGroup>
     <Compile Remove="Glint.Cli/**" />
   </ItemGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <MacLibrary>$(BaseIntermediateOutputPath)mac-native/$(Configuration)/$(RuntimeIdentifier)/libGlintMac.dylib</MacLibrary>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MacLibrary)' != ''">
+    <None Include="$(MacLibrary)" Link="libGlintMac.dylib" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CompileMacDesktop" BeforeTargets="PrepareForBuild" Condition="'$(MacLibrary)' != ''"
+          Inputs="Mac/GlintMac.m;Glint.csproj" Outputs="$(MacLibrary)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(MacLibrary)'))" />
+    <Exec Command="xcrun clang -O2 -dynamiclib -fobjc-arc -mmacosx-version-min=14.0 -framework AppKit -framework ApplicationServices -framework ImageIO -framework QuartzCore -framework ScreenCaptureKit -o &quot;$(MacLibrary)&quot; Mac/GlintMac.m" />
+  </Target>
 
 </Project>

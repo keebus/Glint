@@ -9,15 +9,26 @@ internal static class ProviderKey
 {
     private const int NoPrompt = 1;
 
-    internal static string? Protect(string? key) => string.IsNullOrEmpty(key)
-        ? null : Convert.ToBase64String(Transform(Encoding.UTF8.GetBytes(key), protect: true));
+    internal static string? Protect(string? key)
+    {
+        if (string.IsNullOrEmpty(key)) return null;
+        var bytes = Encoding.UTF8.GetBytes(key);
+        return OperatingSystem.IsMacOS() ? MacProviderKey.Store(bytes) :
+            Convert.ToBase64String(Transform(bytes, protect: true));
+    }
 
     internal static string? Unprotect(string? key)
     {
         if (string.IsNullOrEmpty(key)) return null;
+        if (OperatingSystem.IsMacOS()) return MacProviderKey.Read(key);
         var bytes = Transform(Convert.FromBase64String(key), protect: false);
         try { return Encoding.UTF8.GetString(bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    internal static void Delete(string? key)
+    {
+        if (OperatingSystem.IsMacOS() && key is not null) MacProviderKey.Delete(key);
     }
 
     private static byte[] Transform(byte[] bytes, bool protect)

@@ -12,8 +12,7 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     internal static readonly ModelSettings Empty = new([], [], null);
 
-    internal static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Glint", "settings.json");
+    internal static string FilePath => Path.Combine(BuiltinTools.DataDirectory, "settings.json");
 
     internal static ModelSettings Load(string path)
     {

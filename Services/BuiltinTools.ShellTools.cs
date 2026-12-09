@@ -11,14 +11,15 @@ public static partial class BuiltinTools
 
     private const int MaxShellOutput = 24_000;
     private const int DefaultShellTimeout = 120;
+    internal static string ShellName => OperatingSystem.IsWindows() ? "PowerShell" : "zsh";
 
     private static ToolSpec RunShell(ToolContext ctx) => new()
     {
         Name = "run_shell",
-        Description = "Run a PowerShell command and return exit code, stdout and stderr.",
-        Parameters = JsonNode.Parse("""
+        Description = $"Run a {ShellName} command and return exit code, stdout and stderr.",
+        Parameters = JsonNode.Parse($$$"""
             {"type":"object","required":["command"],"properties":{
-              "command":{"type":"string","description":"PowerShell command line"},
+              "command":{"type":"string","description":"{{{ShellName}}} command line"},
               "cwd":{"type":"string","description":"Working directory (default: agent working directory)"},
               "timeout_seconds":{"type":"integer","description":"Timeout (default 120, max 600)"}
             }}
@@ -50,29 +51,40 @@ public static partial class BuiltinTools
         ct.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo
         {
-            FileName = "pwsh",
             WorkingDirectory = cwd,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        psi.ArgumentList.Add("-NoProfile");
-        psi.ArgumentList.Add("-NonInteractive");
-        psi.ArgumentList.Add("-Command");
-        psi.ArgumentList.Add(command);
+        if (OperatingSystem.IsWindows())
+        {
+            psi.FileName = "pwsh";
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add(command);
+        }
+        else
+        {
+            ConfigureMacShell(psi, command);
+        }
 
         Process process;
         try
         {
             process = Process.Start(psi)!;
         }
-        catch (Win32Exception)
+        catch (Win32Exception) when (OperatingSystem.IsWindows())
         {
             // pwsh not on PATH — fall back to Windows PowerShell.
             psi.FileName = "powershell.exe";
             try { process = Process.Start(psi)!; }
             catch (Exception ex) { return new ToolResult($"Error: could not start shell: {ex.Message}", true); }
+        }
+        catch (Win32Exception ex)
+        {
+            return new ToolResult($"Error: could not start shell: {ex.Message}", true);
         }
 
         using var shell = process;
@@ -120,12 +132,20 @@ public static partial class BuiltinTools
         return new ToolResult(sb.ToString().TrimEnd(), timedOut || exitCode != 0);
     }
 
+    internal static void ConfigureMacShell(ProcessStartInfo startInfo, string command)
+    {
+        startInfo.FileName = "/bin/zsh";
+        // Finder launches without the user's terminal PATH. A login shell loads .zprofile.
+        startInfo.ArgumentList.Add("-lc");
+        startInfo.ArgumentList.Add(command);
+    }
+
     // ---- open_path ----
 
     private static ToolSpec OpenPath(ToolContext ctx) => new()
     {
         Name = "open_path",
-        Description = "Open a file, folder or application with its default Windows handler.",
+        Description = "Open a file, folder or application with its default handler.",
         Parameters = JsonNode.Parse("""
             {"type":"object","required":["path"],"properties":{
               "path":{"type":"string","description":"File, folder or application path"}

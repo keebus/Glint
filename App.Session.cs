@@ -358,7 +358,7 @@ public partial class App
 
         private async Task<ToolResult> RunShellAsync(string command, CancellationToken ct)
         {
-            string label = "PowerShell: " + Strings.Summarize(command, 160);
+            string label = BuiltinTools.ShellName + ": " + Strings.Summarize(command, 160);
             RecordActivity(new(label, ToolActivityState.Running));
             try
             {

@@ -56,7 +56,7 @@ internal static class Program
         {
             try
             {
-                Console.Error.WriteLine($"glint: these belong to Glint.Cli.exe (headless runs) — " +
+                Console.Error.WriteLine($"glint: these belong to {Cli.ExecutableName} (headless runs) — " +
                                         $"starting the resident agent ({string.Join(", ", redirected)})");
             }
             catch { /* no console */ }
@@ -73,7 +73,7 @@ internal static class Program
         // and screen captures must not be DPI-virtualized. Avalonia would set
         // this anyway; doing it first keeps the computer-use tooling honest.
         // Fails silently if the process is already DPI-aware.
-        ComputerUse.EnablePhysicalPixels();
+        if (OperatingSystem.IsWindows()) ComputerUse.EnablePhysicalPixels();
 
         // Optional CLI argument: a starting directory for the agent.
         BuiltinTools.Configure(opts.Workdir);
@@ -85,6 +85,7 @@ internal static class Program
     private static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .With(new MacOSPlatformOptions { ShowInDock = false })
             .With(new FontManagerOptions
             {
                 // Emoji aren't in Segoe UI; route them to Segoe UI Emoji so
@@ -93,7 +94,10 @@ internal static class Program
                 // CJK) keep their Segoe UI / system rendering.
                 FontFallbacks = new[]
                 {
-                    new FontFallback { FontFamily = new FontFamily("Segoe UI Emoji") },
+                    new FontFallback
+                    {
+                        FontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "Apple Color Emoji" : "Segoe UI Emoji"),
+                    },
                 },
             });
 }

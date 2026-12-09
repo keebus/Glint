@@ -49,7 +49,7 @@ internal sealed class ComposerAttachments
         if (text is null) return null;
         if (text.StartsWith('$') && _attachments.Count > 0)
         {
-            SetError("Remove attachments before running a PowerShell command.");
+            SetError("Remove attachments before running a shell command.");
             return null;
         }
 

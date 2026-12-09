@@ -28,9 +28,7 @@ public static class MemoryStore
             var env = Environment.GetEnvironmentVariable("GLINT_MEMORY");
             if (!string.IsNullOrWhiteSpace(env))
                 return Path.GetFullPath(env.Trim());
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Glint", "memory.md");
+            return Path.Combine(BuiltinTools.DataDirectory, "memory.md");
         }
     }
 

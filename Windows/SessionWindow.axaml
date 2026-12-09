@@ -5,8 +5,7 @@
         Title="Glint" Focusable="True"
         TransparencyLevelHint="Transparent" Background="Transparent"
         TransparencyBackgroundFallback="#0E171F"
-        SystemDecorations="None" ShowInTaskbar="False" Topmost="True" CanResize="False"
-        FontFamily="Segoe UI">
+        SystemDecorations="None" ShowInTaskbar="False" Topmost="True" CanResize="False">
   <Window.Styles>
     <Style Selector="Border.signalTile">
       <Setter Property="Background" Value="#132631"/>

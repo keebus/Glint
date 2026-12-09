@@ -111,7 +111,7 @@
                   <TextBlock Classes="field" Text="Launch command (optional)"/>
                   <Border Classes="field">
                     <TextBox Text="{Binding LaunchCommand, Mode=TwoWay}"
-                             Watermark="Enter a Command Prompt command"
+                             Watermark="{Binding LaunchHint}"
                              AutomationProperties.Name="Launch command"/>
                   </Border>
                   <TextBlock Classes="muted" Text="Glint asks before running this command if the local API is offline."/>

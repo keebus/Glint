@@ -40,6 +40,12 @@ public sealed class ToolSpec
 /// </summary>
 public static partial class BuiltinTools
 {
+    internal static string DesktopUnit => OperatingSystem.IsMacOS() ? "screen points" : "physical screen pixels";
+    internal static string PlatformName => OperatingSystem.IsMacOS() ? "macOS" : "Windows";
+    internal static string DataDirectory => Path.Combine(OperatingSystem.IsMacOS()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
+        : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Glint");
+
     private static string? _workdir;
 
     public static string WorkingDirectory => _workdir ??= ResolveWorkdir();

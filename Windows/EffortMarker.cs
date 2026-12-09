@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Glint.Services;
 
 namespace Glint.Windows;
 
@@ -80,7 +81,7 @@ internal sealed class EffortMarker
             consumed++;
             _input.Classes.Add("command");
             _icon.Text = "$";
-            _input.Watermark = "Enter a PowerShell command…";
+            _input.Watermark = $"Enter a {BuiltinTools.ShellName} command…";
         }
         _icon.Foreground = LevelBrushes[_level];
 

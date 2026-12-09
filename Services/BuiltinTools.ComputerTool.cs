@@ -18,17 +18,17 @@ public static partial class BuiltinTools
     private static ToolSpec Computer() => new()
     {
         Name = "computer",
-        Description = "Control the Windows desktop: take screenshots of individual windows, regions or the whole desktop, " +
+        Description = $"Control the {PlatformName} desktop: take screenshots of individual windows, regions or the whole desktop, " +
             "move/click the mouse, follow multi-point paths, drag, scroll, type text, press keys and hotkeys, and list or focus windows. " +
-            "Coordinates are physical screen pixels across the whole virtual desktop " +
+            $"Coordinates are {DesktopUnit} across the whole virtual desktop " +
             "(x grows right, y grows down; origins can be negative for monitors left of / above the primary). " +
             "For screenshot actions the result reports the scale factor between the image and the real screen — " +
             "use it to convert what you see into click coordinates.",
-        Parameters = JsonNode.Parse("""
+        Parameters = JsonNode.Parse($$$$"""
             {"type":"object","required":["action"],"properties":{
               "action":{"type":"string","enum":["screenshot","click","double_click","right_click","middle_click","mouse_move","mouse_position","mouse_path","drag","scroll","type","key","hotkey","list_windows","focus_window"],"description":"What to do"},
-              "x":{"type":"integer","description":"Screen X coordinate in physical pixels"},
-              "y":{"type":"integer","description":"Screen Y coordinate in physical pixels"},
+              "x":{"type":"integer","description":"Screen X coordinate in {{{{DesktopUnit}}}}"},
+              "y":{"type":"integer","description":"Screen Y coordinate in {{{{DesktopUnit}}}}"},
               "x2":{"type":"integer","description":"Drag destination X (action=drag)"},
               "y2":{"type":"integer","description":"Drag destination Y (action=drag)"},
               "points":{"type":"array","minItems":2,"maxItems":128,
@@ -38,14 +38,14 @@ public static partial class BuiltinTools
               "duration_ms":{"type":"integer","minimum":100,"maximum":5000,"description":"action=mouse_path or drag: travel time in milliseconds. Defaults to 500 for mouse_path and 250 for drag."},
               "region":{"type":"object","required":["x","y","width","height"],
                 "properties":{"x":{"type":"integer"},"y":{"type":"integer"},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1}},
-                "description":"action=screenshot: capture this rectangle in physical screen pixels."},
+                "description":"action=screenshot: capture this rectangle in {{{{DesktopUnit}}}}."},
               "foreground":{"type":"boolean","description":"action=screenshot: true captures the foreground window's visible bounds. Use only one of foreground, window or region. Omit all three for the whole desktop."},
               "max_dimension":{"type":"integer","minimum":320,"maximum":2000,"description":"action=screenshot: maximum image width or height. Default 2000. Use a smaller value when detail is unnecessary."},
               "wait_ms":{"type":"integer","minimum":0,"maximum":2000,"description":"action=screenshot: optional delay before capture so a menu, tooltip or animation can settle."},
               "direction":{"type":"string","enum":["up","down","left","right"],"description":"Scroll direction (action=scroll)"},
               "amount":{"type":"integer","description":"Scroll wheel clicks (action=scroll, default 3, max 10)"},
               "text":{"type":"string","description":"Text to type (action=type)"},
-              "keys":{"type":"string","description":"action=key: a key name (enter, esc, tab, space, up, f5, win, …) or a single character; '+'-joined combinations also work here. action=hotkey: a '+'-joined combination (ctrl+s, alt+tab, win+d, ctrl+shift+esc)"},
+              "keys":{"type":"string","description":"action=key: a key name (enter, esc, tab, space, up, f5, …) or a single character. action=hotkey: a '+'-joined combination ({{{{(OperatingSystem.IsMacOS() ? "cmd+s, cmd+tab, cmd+shift+z" : "ctrl+s, alt+tab, win+d, ctrl+shift+esc")}}}})"},
               "window":{"type":"string","description":"Window title substring. action=screenshot: crop the visible desktop to the window bounds, downscaling if needed. Bring the window into view first and use the returned coordinate mapping. action=focus_window: bring that window to the front."}
             }}
             """)!,
@@ -56,6 +56,7 @@ public static partial class BuiltinTools
             if (string.IsNullOrEmpty(action))
                 return new ToolResult("Error: missing 'action'.", true);
             ct.ThrowIfCancellationRequested();
+            bool mac = OperatingSystem.IsMacOS();
 
             try
             {
@@ -89,12 +90,15 @@ public static partial class BuiltinTools
                             var (x, y) = ReadScreenPoint(region);
                             if (!TryIntArg(region, "width", out int width) || !TryIntArg(region, "height", out int height))
                                 return new ToolResult("Error: 'region' requires integer width and height.", true);
-                            shot = ComputerUse.CaptureVisibleRegion(x, y, width, height, maxDim);
+                            if (width <= 0 || height <= 0)
+                                throw new ArgumentException("Screenshot width and height must be positive.");
+                            shot = mac ? MacComputerUse.Capture(maxDim, x: x, y: y, width: width, height: height)
+                                : ComputerUse.CaptureVisibleRegion(x, y, width, height, maxDim);
                             target = "the requested region";
                         }
                         else if (hasWindow || foreground)
                         {
-                            shot = foreground
+                            shot = mac ? MacComputerUse.Capture(maxDim, window, foreground) : foreground
                                 ? ComputerUse.CaptureForegroundWindow(maxDim)
                                 : ComputerUse.CaptureWindow(window!, maxDim);
                             target = string.IsNullOrEmpty(shot.WindowTitle) ? "the foreground window's visible bounds"
@@ -102,12 +106,12 @@ public static partial class BuiltinTools
                         }
                         else
                         {
-                            shot = ComputerUse.Capture(maxDim);
+                            shot = mac ? MacComputerUse.Capture(maxDim) : ComputerUse.Capture(maxDim);
                             target = "the virtual desktop";
                         }
                         return new ToolResult(
                             $"Screenshot of {target}. Image {shot.ImageWidth}×{shot.ImageHeight}, " +
-                            $"covering {shot.ScreenWidth}×{shot.ScreenHeight} screen pixels from ({shot.OriginX}, {shot.OriginY}). " +
+                            $"covering {shot.ScreenWidth}×{shot.ScreenHeight} {DesktopUnit} from ({shot.OriginX}, {shot.OriginY}). " +
                             MapText(shot),
                             false,
                             new ImageAttachment(shot.Png, "image/png"));
@@ -125,7 +129,8 @@ public static partial class BuiltinTools
                             "middle_click" => ComputerUse.MouseButton.Middle,
                             _ => ComputerUse.MouseButton.Left,
                         };
-                        ComputerUse.Click(x, y, button, doubleClick: action == "double_click", ct);
+                        if (mac) MacComputerUse.Click(new(x, y), button, doubleClick: action == "double_click", ct);
+                        else ComputerUse.Click(x, y, button, doubleClick: action == "double_click", ct);
                         string what = action == "click" ? "Clicked" :
                             action == "double_click" ? "Double-clicked" :
                             action == "right_click" ? "Right-clicked" : "Middle-clicked";
@@ -135,14 +140,15 @@ public static partial class BuiltinTools
                     case "mouse_move":
                     {
                         var (x, y) = ReadScreenPoint(a);
-                        ComputerUse.MoveMouse(x, y);
+                        if (mac) MacComputerUse.MoveMouse(new(x, y));
+                        else ComputerUse.MoveMouse(x, y);
                         return new ToolResult($"Moved the mouse to ({x}, {y}).");
                     }
 
                     case "mouse_position":
                     {
-                        var (x, y) = ComputerUse.CursorPosition();
-                        return new ToolResult($"Cursor is at ({x}, {y}) in physical screen pixels.");
+                        var (x, y) = mac ? MacComputerUse.CursorPosition() : ComputerUse.CursorPosition();
+                        return new ToolResult($"Cursor is at ({x}, {y}) in {DesktopUnit}.");
                     }
 
                     case "mouse_path":
@@ -176,7 +182,8 @@ public static partial class BuiltinTools
                             _ => throw new ArgumentException("'button' must be none, left, right or middle."),
                         };
                         int duration = BoundedComputerArg(a, "duration_ms", drag ? 250 : 500, 100, 5000);
-                        ComputerUse.MovePath(points, button, duration, ct);
+                        if (mac) MacComputerUse.MovePath(points, button, duration, ct);
+                        else ComputerUse.MovePath(points, button, duration, ct);
                         var (x, y) = points[0];
                         var (endX, endY) = points[^1];
                         var interaction = button is null ? "with no button held" : $"holding the {buttonName} button";
@@ -192,7 +199,8 @@ public static partial class BuiltinTools
                         ComputerUse.ScreenPoint? point = a.TryGetProperty("x", out _) || a.TryGetProperty("y", out _)
                             ? ReadScreenPoint(a) : null;
                         int? sx = point?.X, sy = point?.Y;
-                        ComputerUse.Scroll(sx, sy, direction!, amount);
+                        if (mac) MacComputerUse.Scroll(point, direction, amount);
+                        else ComputerUse.Scroll(sx, sy, direction, amount);
                         return new ToolResult($"Scrolled {direction} by {Math.Clamp(amount, 1, 10)} wheel click(s)" +
                             (sx is null ? " at the current cursor position." : $" at ({sx}, {sy})."));
                     }
@@ -204,7 +212,8 @@ public static partial class BuiltinTools
                             return new ToolResult("Error: 'text' is required.", true);
                         if (text!.Length > MaxTypedChars)
                             text = text[..Strings.SafeEnd(text, MaxTypedChars)];
-                        ComputerUse.TypeText(text!, ct);
+                        if (mac) MacComputerUse.TypeText(text, ct);
+                        else ComputerUse.TypeText(text, ct);
                         return new ToolResult($"Typed {text!.Length} character(s) into the focused window.");
                     }
 
@@ -213,7 +222,8 @@ public static partial class BuiltinTools
                         var keys = StrArg(a, "keys");
                         if (string.IsNullOrEmpty(keys))
                             return new ToolResult("Error: 'keys' is required (e.g. enter, esc, tab, f5).", true);
-                        ComputerUse.PressKey(keys!, ct);
+                        if (mac) MacComputerUse.PressKeys(keys, ct);
+                        else ComputerUse.PressKey(keys, ct);
                         return new ToolResult($"Pressed '{keys}'.");
                     }
 
@@ -222,19 +232,21 @@ public static partial class BuiltinTools
                         var keys = StrArg(a, "keys");
                         if (string.IsNullOrEmpty(keys))
                             return new ToolResult("Error: 'keys' is required (e.g. ctrl+s, alt+tab).", true);
-                        ComputerUse.PressHotkey(keys!, ct);
+                        if (mac) MacComputerUse.PressKeys(keys, ct);
+                        else ComputerUse.PressHotkey(keys, ct);
                         return new ToolResult($"Pressed '{keys.ToLowerInvariant()}'.");
                     }
 
                     case "list_windows":
-                        return new ToolResult(ComputerUse.ListWindows());
+                        return new ToolResult(mac ? MacComputerUse.ListWindows() : ComputerUse.ListWindows());
 
                     case "focus_window":
                     {
                         var window = StrArg(a, "window");
                         if (string.IsNullOrWhiteSpace(window))
                             return new ToolResult("Error: 'window' (title substring) is required.", true);
-                        return new ToolResult(ComputerUse.FocusWindow(window!.Trim(), ct));
+                        return new ToolResult(mac ? MacComputerUse.FocusWindow(window.Trim())
+                            : ComputerUse.FocusWindow(window.Trim(), ct));
                     }
 
                     default:
@@ -267,7 +279,7 @@ public static partial class BuiltinTools
     private static ComputerUse.ScreenPoint ReadScreenPoint(JsonElement a)
     {
         if (!TryIntArg(a, "x", out int x) || !TryIntArg(a, "y", out int y))
-            throw new ArgumentException("Expected integer 'x' and 'y' coordinates in physical screen pixels.");
+            throw new ArgumentException($"Expected integer 'x' and 'y' coordinates in {DesktopUnit}.");
         return new ComputerUse.ScreenPoint(x, y);
     }
 

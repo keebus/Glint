@@ -48,9 +48,23 @@ public partial class SessionWindow
         if (_resizeDrag is not null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
 
         var direction = GetResizeDirection(e.GetPosition(Surface));
-        if (direction == default || TryGetPlatformHandle() is not { } handle ||
-            !NativeMethods.GetWindowRect(handle.Handle, out var bounds))
-            return;
+        if (direction == default) return;
+        NativeMethods.RECT bounds;
+        if (OperatingSystem.IsWindows())
+        {
+            if (TryGetPlatformHandle() is not { } handle || !NativeMethods.GetWindowRect(handle.Handle, out bounds))
+                return;
+        }
+        else
+        {
+            bounds = new NativeMethods.RECT
+            {
+                Left = Position.X,
+                Top = Position.Y,
+                Right = Position.X + (int)Math.Round(ClientSize.Width * RenderScaling),
+                Bottom = Position.Y + (int)Math.Round(ClientSize.Height * RenderScaling),
+            };
+        }
 
         int minimumWidth = (int)Math.Ceiling(MinimumSurfaceWidth * RenderScaling);
         int minimumHeight = (int)Math.Ceiling(MinimumSurfaceHeight * RenderScaling);
@@ -85,9 +99,18 @@ public partial class SessionWindow
         if (drag.Direction.Y < 0) bounds.Top = Math.Min(bounds.Top + delta.Y, bounds.Bottom - drag.MinimumHeight);
         if (drag.Direction.Y > 0) bounds.Bottom = Math.Max(bounds.Bottom + delta.Y, bounds.Top + drag.MinimumHeight);
 
-        NativeMethods.SetWindowPos(handle.Handle, IntPtr.Zero, bounds.Left, bounds.Top,
-            bounds.Right - bounds.Left, bounds.Bottom - bounds.Top,
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        if (OperatingSystem.IsWindows())
+        {
+            NativeMethods.SetWindowPos(handle.Handle, IntPtr.Zero, bounds.Left, bounds.Top,
+                bounds.Right - bounds.Left, bounds.Bottom - bounds.Top,
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        }
+        else
+        {
+            Width = (bounds.Right - bounds.Left) / RenderScaling;
+            Height = (bounds.Bottom - bounds.Top) / RenderScaling;
+            Position = new PixelPoint(bounds.Left, bounds.Top);
+        }
         e.Handled = true;
     }
 

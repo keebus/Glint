@@ -5,12 +5,12 @@
          redirection work in every shell. This is the whole reason the CLI
          is a separate executable — Glint.exe stays a WinExe resident agent. -->
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Glint.Cli</RootNamespace>
     <AssemblyName>Glint.Cli</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Description>Glint CLI — headless agent runs for scripts and debugging</Description>
   </PropertyGroup>
 

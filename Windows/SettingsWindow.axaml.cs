@@ -180,18 +180,30 @@ internal partial class SettingsWindow : Window
 
     private void OnSave(object? sender, RoutedEventArgs e)
     {
+        var newKeys = new List<string>();
+        bool saved = false;
         try
         {
-            var settings = new ModelSettings(_providers.Select(provider => provider.ToSettings()).ToArray(),
+            var previous = ModelSettings.Load(_settingsPath);
+            var settings = new ModelSettings(_providers.Select(provider => provider.ToSettings(newKeys)).ToArray(),
                 _models.Select(model => model.ToSettings()).ToArray(), _defaultModel?.Id);
             var endpoint = settings.ResolveEndpoint();
             settings.Save(_settingsPath);
+            saved = true;
+            var retainedKeys = settings.Providers.Select(provider => provider.ProtectedKey).ToHashSet();
+            foreach (var provider in previous.Providers)
+                if (!retainedKeys.Contains(provider.ProtectedKey)) ProviderKey.Delete(provider.ProtectedKey);
             SettingsSaved?.Invoke(endpoint);
             Close();
         }
         catch (Exception ex) when (ModelSettings.IsReadError(ex))
         {
             Status.Text = ex.Message;
+        }
+        finally
+        {
+            if (!saved)
+                foreach (var key in newKeys) ProviderKey.Delete(key);
         }
     }
 
@@ -220,6 +232,7 @@ internal partial class SettingsWindow : Window
         }
         public bool IsLocal => LocalProviderLauncher.IsLocal(BaseUrl?.Trim());
         public string? LaunchCommand { get; set; } = provider.LaunchCommand;
+        public string LaunchHint => OperatingSystem.IsWindows() ? "Enter a Command Prompt command" : "Enter a zsh command";
         public string? NewKey { get; set; }
         public string KeyHint => _protectedKey is not null ? "Saved key · enter replacement" : "Enter an API key";
 
@@ -231,8 +244,13 @@ internal partial class SettingsWindow : Window
             Notify(nameof(KeyHint));
         }
 
-        public ModelProvider ToSettings() => new(Id, Name?.Trim() ?? "", BaseUrl?.Trim() ?? "",
-            ProviderKey.Protect(NewKey?.Trim()) ?? _protectedKey, IsLocal ? LaunchCommand?.Trim() : null);
+        public ModelProvider ToSettings(List<string> newKeyReferences)
+        {
+            var protectedKey = ProviderKey.Protect(NewKey?.Trim());
+            if (protectedKey is not null) newKeyReferences.Add(protectedKey);
+            return new ModelProvider(Id, Name?.Trim() ?? "", BaseUrl?.Trim() ?? "",
+                protectedKey ?? _protectedKey, IsLocal ? LaunchCommand?.Trim() : null);
+        }
     }
 
     private sealed class ModelDraft(ConfiguredModel model, ProviderDraft provider) : Draft(model.Name)

@@ -47,14 +47,22 @@ internal sealed class LocalProviderLauncher(EndpointInfo endpoint, ProviderLaunc
             if (status is null && !CanStop)
             {
                 _process?.Dispose();
-                _process = Process.Start(new ProcessStartInfo
+                var startInfo = new ProcessStartInfo
                 {
-                    FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-                    Arguments = $"/d /s /c \"{launch.Command}\"",
                     WorkingDirectory = BuiltinTools.WorkingDirectory,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                }) ?? throw new AgentException($"Could not launch {Name}.");
+                };
+                if (OperatingSystem.IsWindows())
+                {
+                    startInfo.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                    startInfo.Arguments = $"/d /s /c \"{launch.Command}\"";
+                }
+                else
+                {
+                    BuiltinTools.ConfigureMacShell(startInfo, launch.Command);
+                }
+                _process = Process.Start(startInfo) ?? throw new AgentException($"Could not launch {Name}.");
             }
 
             while (status is null or < HttpStatusCode.OK or >= HttpStatusCode.MultipleChoices)

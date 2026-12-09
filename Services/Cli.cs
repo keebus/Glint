@@ -145,23 +145,27 @@ public static class Cli
         };
     }
 
-    /// <summary>Usage text for Glint.Cli.exe (the headless CLI).</summary>
+    internal static string ExecutableName => OperatingSystem.IsWindows() ? "Glint.Cli.exe" : "./Glint.Cli";
+    private static string GuiExecutableName => OperatingSystem.IsWindows() ? "Glint.exe" : "./Glint";
+    private static string LogDirectory => OperatingSystem.IsWindows() ? @"%TEMP%\Glint" : Path.Combine(Path.GetTempPath(), "Glint");
+
+    /// <summary>Usage text for the headless CLI.</summary>
     public static void PrintCliUsage(TextWriter w)
     {
-        w.WriteLine("""
+        w.WriteLine($"""
             Glint CLI — headless agent runs
 
             Usage:
-              Glint.Cli.exe [options] <prompt>       run one prompt and print the answer
-              type "..." | Glint.Cli.exe [options]   run a prompt piped in on stdin
-              Glint.Cli.exe [options] -              read the prompt from stdin
+              {ExecutableName} [options] <prompt>       run one prompt and print the answer
+              echo "..." | {ExecutableName} [options]   run a prompt piped in on stdin
+              {ExecutableName} [options] -              read the prompt from stdin
 
             Options:
               -w, --workdir <dir>      agent working directory (default: GLINT_WORKDIR, else user profile)
               -e, --effort <level>     reasoning effort: low | medium | high | max (default: low)
               -m, --max-rounds <n>     tool-round budget per run (default: 64)
               -d, --debug              write a full session log — thinking, tool calls and results
-                  --log <path>         debug log file (implies --debug; default: %TEMP%\Glint\...)
+                  --log <path>         debug log file (implies --debug; default: {LogDirectory})
                   --stream             stream the reply to stdout while it generates
               -q, --quiet              suppress progress lines on stderr
               -h, --help               show this help
@@ -171,7 +175,7 @@ public static class Cli
             (default low; ignored when --effort is given).
 
             The answer goes to stdout, progress to stderr — so
-              Glint.Cli.exe "summarize README.md" > answer.md
+              {ExecutableName} "summarize README.md" > answer.md
             captures just the reply. Exit codes: 0 ok · 1 error · 2 usage · 130 cancelled.
 
             Environment:
@@ -187,23 +191,23 @@ public static class Cli
     /// <summary>Usage text for Glint.exe (the resident agent).</summary>
     public static void PrintGuiUsage(TextWriter w)
     {
-        w.WriteLine("""
-            Glint — quick-run agent for Windows (resident agent)
+        w.WriteLine($"""
+            Glint — quick-run agent (resident app)
 
             Usage:
-              Glint.exe                     start the resident agent (hotkey Ctrl+Shift+H)
-              Glint.exe <directory>         start with <directory> as the agent workdir
-              Glint.exe --debug             start with debug session logging enabled
+              {GuiExecutableName}                     start the resident agent (hotkey Ctrl+Shift+H)
+              {GuiExecutableName} <directory>         start with <directory> as the agent workdir
+              {GuiExecutableName} --debug             start with debug session logging enabled
 
             Options:
               -w, --workdir <dir>   agent working directory (default: GLINT_WORKDIR, else user profile)
-              -d, --debug           log every session — thinking, tool calls and results — to %TEMP%\Glint
+              -d, --debug           log every session — thinking, tool calls and results — to {LogDirectory}
                   --log <path>      debug log path (implies --debug)
               -h, --help            show this help
                   --version         show version
 
-            Headless runs (one-shot prompts, scripts, pipes) live in Glint.Cli.exe:
-              Glint.Cli.exe "summarize README.md"
+            Use the CLI for scripts, pipes, or one-shot prompts:
+              {ExecutableName} "summarize README.md"
 
             Environment:
               GLINT_BASE_URL / GLINT_API_KEY / GLINT_MODEL   automatic endpoint overrides
@@ -220,7 +224,7 @@ public static class Cli
     /// </summary>
     public static async Task<int> RunAsync(CliOptions opts)
     {
-        ComputerUse.EnablePhysicalPixels();
+        if (OperatingSystem.IsWindows()) ComputerUse.EnablePhysicalPixels();
         // Prompt: argument, '-' or piped stdin. A redirected stdin is read
         // until EOF — standard pipe semantics for a dedicated CLI executable.
         string? prompt = opts.Prompt;

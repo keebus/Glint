@@ -12,7 +12,7 @@ internal static class WindowPlacement
     /// </summary>
     public static void ExcludeFromCapture(this Window window)
     {
-        if (window.TryGetPlatformHandle() is { } handle)
+        if (OperatingSystem.IsWindows() && window.TryGetPlatformHandle() is { } handle)
             NativeMethods.SetWindowDisplayAffinity(handle.Handle, NativeMethods.WDA_EXCLUDEFROMCAPTURE);
     }
 }

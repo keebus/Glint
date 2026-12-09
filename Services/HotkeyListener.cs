@@ -9,7 +9,7 @@ namespace Glint.Services;
 /// <see cref="EscapePressed"/> on the listener thread; callers should marshal
 /// to the UI thread themselves.
 /// </summary>
-public sealed class HotkeyListener : IDisposable
+public sealed class HotkeyListener : IHotkeyListener
 {
     private const int HotkeyId = 0x97;
     private const string ClassName = "GlintHotkeyWindow";

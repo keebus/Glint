@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Glint — a tiny always-resident Windows agent tool (C# / .NET 10 / Avalonia 11.3.23).
+Glint — a tiny always-resident Windows and macOS agent tool (C# / .NET 10 / Avalonia 11.3.23).
 Hotkey **Ctrl+Shift+H** opens a centered prompt bar; the agent runs the prompt against a
 local OpenAI-compatible endpoint with real tools; a top window shows progress, then becomes
 a summary card; clicking it opens the session window where the conversation can continue.
@@ -135,9 +135,9 @@ a summary card; clicking it opens the session window where the conversation can 
 ## Build & run
 
 ```powershell
-dotnet build -c Release        # Glint.slnx: builds both projects
-# GUI exe: bin\Release\net10.0-windows10.0.26100.0\Glint.exe          (WinExe)
-# CLI exe: Glint.Cli\bin\Release\net10.0-windows10.0.26100.0\Glint.Cli.exe (console)
+dotnet build -c Release -m:1   # Glint.slnx: builds both projects
+# GUI exe: bin\Release\net10.0\Glint.exe (WinExe)
+# CLI exe: Glint.Cli\bin\Release\net10.0\Glint.Cli.exe (console)
 ```
 
 Kill the running instance **before rebuilding** (it locks the exe):
@@ -145,10 +145,16 @@ Kill the running instance **before rebuilding** (it locks the exe):
 
 **After finishing any task: always kill the running instance and relaunch the freshly
 built exe** so what's resident is always the latest build. Relaunch detached:
-`Start-Process bin\Release\net10.0-windows10.0.26100.0\Glint.exe`.
+`Start-Process bin\Release\net10.0\Glint.exe`.
 
 `Glint.exe` is a pure WinExe (no console window, terminal launches return immediately);
 `Glint.Cli.exe` is console-subsystem so shells wait for it and exit codes work.
+
+On macOS, the same solution builds `Glint` and `Glint.Cli` without `.exe`. Xcode command line tools
+are required to compile `Mac/GlintMac.m`. `Mac/package.sh` builds an app bundle on a native
+Apple silicon or Intel machine. Tag builds publish the Windows ZIP and both macOS ZIPs together.
+Glint uses a Carbon global hotkey, zsh, and the login Keychain on macOS. Desktop screenshots use
+ScreenCaptureKit, input uses Core Graphics, and both share the desktop's logical point space.
 
 ## CLI mode & debug mode
 
@@ -224,7 +230,7 @@ built exe** so what's resident is always the latest build. Relaunch detached:
 
 ## Computer use
 
-The `computer` tool gives the agent eyes and hands on the desktop:
+The `computer` tool gives the agent eyes and hands on the desktop. On Windows:
 
 - **Coordinates** are physical pixels of the virtual desktop (origin may be negative
   for side monitors). `Program.cs` forces Per-Monitor-V2 DPI awareness at startup —

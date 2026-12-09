@@ -580,35 +580,8 @@ internal static class ComputerUse
     public static void MovePath(ScreenPoint[] points, MouseButton? button, int durationMs, CancellationToken ct)
     {
         var start = MouseMoveInput(points[0]);
-        var lengths = new double[points.Length - 1];
-        for (int i = 0; i < lengths.Length; i++)
-        {
-            double dx = (double)points[i + 1].X - points[i].X;
-            double dy = (double)points[i + 1].Y - points[i].Y;
-            lengths[i] = Math.Sqrt(dx * dx + dy * dy);
-        }
-
-        // Prepare the full gesture before moving or pressing anything. Allocate
-        // time by distance, keeping every waypoint even for short segments.
-        double total = lengths.Sum();
-        double elapsed = 0;
-        var moves = new List<(INPUT Input, int AtMs)>();
-        for (int i = 0; i < lengths.Length; i++)
-        {
-            double segmentMs = total == 0 ? (double)durationMs / lengths.Length : durationMs * lengths[i] / total;
-            int steps = Math.Max(1, (int)Math.Ceiling(segmentMs / 12));
-            var from = points[i];
-            var to = points[i + 1];
-            for (int step = 1; step <= steps; step++)
-            {
-                double fraction = (double)step / steps;
-                var point = new ScreenPoint(
-                    (int)Math.Round(from.X + ((double)to.X - from.X) * fraction),
-                    (int)Math.Round(from.Y + ((double)to.Y - from.Y) * fraction));
-                moves.Add((MouseMoveInput(point), (int)Math.Round(elapsed + segmentMs * fraction)));
-            }
-            elapsed += segmentMs;
-        }
+        var moves = GetPathSteps(points, durationMs)
+            .Select(step => (Input: MouseMoveInput(step.Point), step.AtMs)).ToArray();
 
         ct.ThrowIfCancellationRequested();
         SendMove(start);
@@ -642,7 +615,39 @@ internal static class ComputerUse
         }
     }
 
-    private static void Wait(int milliseconds, CancellationToken ct)
+    internal static IEnumerable<(ScreenPoint Point, int AtMs)> GetPathSteps(ScreenPoint[] points, int durationMs)
+    {
+        var lengths = new double[points.Length - 1];
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            double dx = (double)points[i + 1].X - points[i].X;
+            double dy = (double)points[i + 1].Y - points[i].Y;
+            lengths[i] = Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        // Allocate time by distance and keep every waypoint, even on short segments.
+        double total = lengths.Sum();
+        double elapsed = 0;
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            double segmentMs = total == 0 ? (double)durationMs / lengths.Length : durationMs * lengths[i] / total;
+            int steps = Math.Max(1, (int)Math.Ceiling(segmentMs / 12));
+            var from = points[i];
+            var to = points[i + 1];
+            for (int step = 1; step <= steps; step++)
+            {
+                double fraction = (double)step / steps;
+                var point = new ScreenPoint(
+                    (int)Math.Round(from.X + ((double)to.X - from.X) * fraction),
+                    (int)Math.Round(from.Y + ((double)to.Y - from.Y) * fraction));
+                yield return (point, (int)Math.Round(elapsed + segmentMs * fraction));
+            }
+            elapsed += segmentMs;
+        }
+
+    }
+
+    internal static void Wait(int milliseconds, CancellationToken ct)
     {
         if (milliseconds > 0) ct.WaitHandle.WaitOne(milliseconds);
         ct.ThrowIfCancellationRequested();

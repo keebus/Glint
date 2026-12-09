@@ -11,7 +11,7 @@ namespace Glint;
 public partial class App : Application
 {
     private Session? _compactSession;
-    private HotkeyListener? _hotkeys;
+    private IHotkeyListener? _hotkeys;
     private readonly ComputerUseFrame _computerFrame = new();
     private readonly SemaphoreSlim _computerGate = new(1, 1);
     private Session? _computerSession;
@@ -54,7 +54,7 @@ public partial class App : Application
                 "low ('!' markers: ! medium · !! high · !!! max)", tools) : null,
             GetLogPath);
 
-        _hotkeys = new HotkeyListener();
+        _hotkeys = OperatingSystem.IsMacOS() ? new MacHotkeyListener() : new HotkeyListener();
         _hotkeys.Pressed += () => Dispatcher.UIThread.Post(OnHotkeyPressed);
         _hotkeys.EscapePressed += () =>
         {
@@ -70,7 +70,7 @@ public partial class App : Application
             desktop.Exit += (_, _) => { _hotkeys.Dispose(); _serverTimer?.Stop(); };
 
         if (!_hotkeys.Registered)
-            new SessionWindow().ShowSummary("Ctrl+Shift+H is already used by another app.",
+            new SessionWindow().ShowSummary("Ctrl+Shift+H could not be registered. Open Glint from its menu.",
                 "Hotkey unavailable", warning: true);
 
         if (TrayIcon.GetIcons(this) is { Count: > 0 } icons)
@@ -256,7 +256,8 @@ public partial class App : Application
 
     private void ShowComputerFrame(Session session)
     {
-        _computerFrame.Show();
+        if (OperatingSystem.IsMacOS()) MacComputerUse.GlintShowFrames();
+        else _computerFrame.Show();
         Volatile.Write(ref _computerSession, session);
         if (_hotkeys is not null) _hotkeys.ComputerUseArmed = true;
     }
@@ -266,6 +267,7 @@ public partial class App : Application
         if (!ReferenceEquals(_computerSession, session)) return;
         if (_hotkeys is not null) _hotkeys.ComputerUseArmed = false;
         Volatile.Write(ref _computerSession, null);
-        _computerFrame.Hide();
+        if (OperatingSystem.IsMacOS()) MacComputerUse.GlintHideFrames();
+        else _computerFrame.Hide();
     }
 }

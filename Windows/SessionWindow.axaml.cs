@@ -66,6 +66,7 @@ public partial class SessionWindow : Window
     public SessionWindow()
     {
         InitializeComponent();
+        if (OperatingSystem.IsWindows()) FontFamily = new FontFamily("Segoe UI");
         Surface.CornerRadius = new CornerRadius(SurfaceCornerRadius);
         _glareStops = ((LinearGradientBrush)FocusGlare.Fill!).GradientStops.ToArray();
         _glareBaseHsl = _glareStops.Select(stop => stop.Color.ToHsl()).ToArray();
@@ -312,7 +313,8 @@ public partial class SessionWindow : Window
             e.Handled = true;
             switchModel();
         }
-        else if (e.Key == Key.N && e.KeyModifiers == KeyModifiers.Control &&
+        else if (e.Key == Key.N &&
+                 e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) &&
                  _target != View.Prompt && NewConversationRequested is { } newConversationRequested)
         {
             e.Handled = true;
@@ -341,7 +343,7 @@ public partial class SessionWindow : Window
         {
             _promptResizeQueued = false;
             if (!IsPromptOpen || _shown != View.Prompt) return;
-            var area = Screens.ScreenFromWindow(this)?.WorkingArea ?? NativeMethods.GetWorkArea();
+            var area = Screens.ScreenFromWindow(this)?.WorkingArea ?? GetDefaultWorkArea();
             var scale = RenderScaling;
             var height = GetViewHeight(View.Prompt, Width, area.Height / scale);
             if (height == _endHeight) return;
@@ -399,9 +401,12 @@ public partial class SessionWindow : Window
         _motion.Stop();
         StopPulse();
         _target = view;
-        var area = (keepPosition || returningToConversation ? Screens.ScreenFromWindow(this)?.WorkingArea : null)
-            ?? NativeMethods.GetWorkArea();
-        double scale = NativeMethods.GetMonitorDpi(area.X + area.Width / 2, area.Y + area.Height / 2) / 96.0;
+        var screen = keepPosition || returningToConversation ? Screens.ScreenFromWindow(this) : null;
+        if (!OperatingSystem.IsWindows()) screen ??= Screens.Primary;
+        var area = screen?.WorkingArea ?? GetDefaultWorkArea();
+        double scale = OperatingSystem.IsWindows()
+            ? NativeMethods.GetMonitorDpi(area.X + area.Width / 2, area.Y + area.Height / 2) / 96.0
+            : screen?.Scaling ?? RenderScaling;
         double preferredWidth = (keepPosition || view == View.Conversation)
             ? _conversationSurfaceSize?.Width ?? SessionWidth
             : SessionWidth;
@@ -431,7 +436,7 @@ public partial class SessionWindow : Window
 
         if (!alreadyVisible)
         {
-            _animate = NativeMethods.AnimationsEnabled();
+            _animate = !OperatingSystem.IsWindows() || NativeMethods.AnimationsEnabled();
             if (!_animate) ConversationPane.DisableComposerAnimation();
             Height = _endHeight;
             Position = _endPosition;
@@ -597,7 +602,7 @@ public partial class SessionWindow : Window
 
     private void QueueShadowUpdate()
     {
-        if (_shadowUpdateQueued || _closing || !IsVisible) return;
+        if (!OperatingSystem.IsWindows() || _shadowUpdateQueued || _closing || !IsVisible) return;
         _shadowUpdateQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
@@ -606,6 +611,10 @@ public partial class SessionWindow : Window
                 _shadow.Update(handle.Handle, RenderScaling);
         }, DispatcherPriority.Render);
     }
+
+    private PixelRect GetDefaultWorkArea() => OperatingSystem.IsWindows()
+        ? NativeMethods.GetWorkArea()
+        : Screens.Primary?.WorkingArea ?? new PixelRect(0, 0, 1024, 768);
 
     private static double Lerp(double from, double to, double t) => from + (to - from) * t;
 }
