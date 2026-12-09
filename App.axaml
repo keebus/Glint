@@ -2,6 +2,23 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Glint.App"
              RequestedThemeVariant="Dark">
+  <TrayIcon.Icons>
+    <TrayIcons>
+      <TrayIcon Icon="avares://Glint/Assets/Glint.ico" ToolTipText="Glint" IsVisible="True"
+                Clicked="OnTrayOpen">
+        <TrayIcon.Menu>
+          <NativeMenu>
+            <NativeMenuItem Header="Open" Click="OnTrayOpen" />
+            <NativeMenuItem Header="Settings…" Click="OnTraySettings" />
+            <NativeMenuItem Header="Start server" Click="OnTrayStartServer" IsVisible="False" />
+            <NativeMenuItem Header="Stop server" Click="OnTrayStopServer" IsVisible="False" />
+            <NativeMenuItem Header="Quit" Click="OnTrayQuit" />
+          </NativeMenu>
+        </TrayIcon.Menu>
+      </TrayIcon>
+    </TrayIcons>
+  </TrayIcon.Icons>
+
   <Application.Styles>
     <FluentTheme />
 

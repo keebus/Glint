@@ -1,0 +1,97 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Glint.Windows"
+        x:Class="Glint.Windows.SessionWindow"
+        Title="Glint" Focusable="True"
+        TransparencyLevelHint="Transparent" Background="Transparent"
+        TransparencyBackgroundFallback="#0E171F"
+        SystemDecorations="None" ShowInTaskbar="False" Topmost="True" CanResize="False"
+        FontFamily="Segoe UI">
+  <Window.Styles>
+    <Style Selector="Border.signalTile">
+      <Setter Property="Background" Value="#132631"/>
+      <Setter Property="CornerRadius" Value="10"/>
+    </Style>
+    <Style Selector="Button.action">
+      <Setter Property="Background" Value="#172733"/>
+      <Setter Property="Foreground" Value="#C6D9E7"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="FocusAdorner" Value="{x:Null}"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="12,6"/>
+      <Setter Property="MinHeight" Value="34"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.action:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.action:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#244050"/>
+      <Setter Property="Foreground" Value="#F1FAFF"/>
+    </Style>
+    <Style Selector="Button.action.primary">
+      <Setter Property="Background" Value="#A1EAF1"/>
+      <Setter Property="Foreground" Value="#10212A"/>
+    </Style>
+    <Style Selector="Button.action.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.action.primary:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#C5F6F9"/>
+      <Setter Property="Foreground" Value="#10212A"/>
+    </Style>
+    <Style Selector="TextBox.composer">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="MinHeight" Value="35"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Foreground" Value="#ECF6FC"/>
+      <Setter Property="CaretBrush" Value="#92EEFA"/>
+      <Setter Property="SelectionBrush" Value="#5565BCCB"/>
+    </Style>
+    <Style Selector="TextBox.composer.command">
+      <Setter Property="FontFamily" Value="Cascadia Mono,Consolas"/>
+      <Setter Property="Foreground" Value="#F0D19E"/>
+      <Setter Property="CaretBrush" Value="#F0D19E"/>
+    </Style>
+  </Window.Styles>
+
+  <Border x:Name="Surface" Background="#0E171F" ClipToBounds="True">
+    <Grid ClipToBounds="True">
+      <Rectangle x:Name="FocusGlare" Height="10.64" VerticalAlignment="Top" Opacity="0"
+                 RenderTransformOrigin="50%,0%"
+                 IsVisible="{Binding $parent[Window].IsActive}" IsHitTestVisible="False">
+        <Rectangle.RenderTransform>
+          <ScaleTransform ScaleX="2.25" ScaleY="2.25"/>
+        </Rectangle.RenderTransform>
+        <Rectangle.Fill>
+          <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+            <!-- HSL(191°, 85%, 65%) cyan; AnimateGlare rotates the hue around the wheel -->
+            <GradientStop Offset="0" Color="#505AD7F2"/>
+            <GradientStop Offset="0.35" Color="#195AD7F2"/>
+            <GradientStop Offset="1" Color="#005AD7F2"/>
+          </LinearGradientBrush>
+        </Rectangle.Fill>
+        <Rectangle.OpacityMask>
+          <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+            <GradientStop Offset="0.04" Color="Transparent"/>
+            <GradientStop Offset="0.5" Color="White"/>
+            <GradientStop Offset="0.96" Color="Transparent"/>
+          </LinearGradientBrush>
+        </Rectangle.OpacityMask>
+      </Rectangle>
+      <views:PromptView x:Name="PromptPane" IsVisible="False"/>
+      <views:RunView x:Name="ProgressPane" IsVisible="False"/>
+      <views:RunView x:Name="SummaryPane" IsVisible="False"/>
+      <views:ConversationView x:Name="ConversationPane" IsVisible="False"/>
+      <Grid x:Name="ProviderStartPane" IsVisible="False" Margin="18,14"
+            ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+        <StackPanel Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="Start local provider?" FontSize="17.5" FontWeight="SemiBold" Foreground="#ECF6FC"/>
+          <TextBlock x:Name="ProviderStartMessage"
+                     FontSize="14.375" Foreground="#A1B4C7" TextWrapping="Wrap"/>
+        </StackPanel>
+        <Button Grid.Column="1" Classes="action" Content="Cancel" Click="OnCancelProvider"/>
+        <Button x:Name="StartProviderButton" Grid.Column="2" Classes="action primary"
+                Content="Start provider" Click="OnStartProvider"/>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

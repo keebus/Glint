@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Glint.Cli/Glint.Cli.csproj" />
+  <Project Path="Glint.csproj" />
+</Solution>

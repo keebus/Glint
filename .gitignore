@@ -30,6 +30,12 @@ packages/
 coverage*.xml
 coverage*.json
 
+# Local environment and runtime logs
+.env
+.env.*
+!.env.example
+*.log
+
 # OS junk
 Thumbs.db
 ehthumbs.db

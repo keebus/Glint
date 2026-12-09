@@ -34,6 +34,11 @@ internal sealed class ComputerUseFrame
     private int _bmpW, _bmpH;
     private byte[]? _pixels;   // scratch buffer, reused while the size holds
 
+    // Geometry of the currently drawn frame — Show() is called on every
+    // computer tool call and must not repaint (and memset the whole
+    // virtual desktop) when nothing changed.
+    private int _drawnW, _drawnH, _drawnThickness;
+
     // Root reference so the delegate is not collected by the GC.
     private NativeMethods.WndProcDelegate? _wndProcRef;
 
@@ -52,6 +57,11 @@ internal sealed class ComputerUseFrame
         uint dpi = NativeMethods.GetMonitorDpi(vs.X, vs.Y);
         int thickness = Math.Max(6, (int)Math.Round(ThicknessDip * dpi / 96.0));
         int radius = Math.Max(thickness, (int)Math.Round(CornerRadiusDip * dpi / 96.0));
+
+        // Already framed at this geometry — every computer tool call would
+        // otherwise repaint (and memset) the whole virtual desktop.
+        if (Visible && _drawnW == vs.Width && _drawnH == vs.Height && _drawnThickness == thickness)
+            return;
 
         if (!RenderFrame(vs, thickness, radius)) return;
 
@@ -76,6 +86,9 @@ internal sealed class ComputerUseFrame
 
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
         Visible = true;
+        _drawnW = vs.Width;
+        _drawnH = vs.Height;
+        _drawnThickness = thickness;
     }
 
     /// <summary>Removes the frame. Idempotent.</summary>

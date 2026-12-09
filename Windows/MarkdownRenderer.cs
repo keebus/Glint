@@ -78,11 +78,12 @@ public static class MarkdownRenderer
             var line = lines[i];
             if (string.IsNullOrWhiteSpace(line)) { i++; continue; }
 
-            if (TryFence(line, out _))
+            if (FenceLength(line.AsSpan().TrimStart()) is >= 3)
             {
-                var (code, next) = CollectFencedCode(lines, i);
+                int end = FindFenceEnd(lines, i);
+                var code = string.Join("\n", lines[(i + 1)..end]);
                 root.Children.Add(BuildCodeBlock(code, style));
-                i = next;
+                i = end + 1;
                 continue;
             }
 
@@ -155,30 +156,44 @@ public static class MarkdownRenderer
     private static bool StartsBlock(string[] lines, int i)
     {
         var line = lines[i];
-        return TryFence(line, out _) || HeadingRx.IsMatch(line) || HrRx.IsMatch(line) ||
+        return FenceLength(line.AsSpan().TrimStart()) >= 3 || HeadingRx.IsMatch(line) || HrRx.IsMatch(line) ||
                line.TrimStart().StartsWith('>') || ListRx.IsMatch(line) || IsTableStart(lines, i);
     }
 
-    private static bool TryFence(string line, out string info)
+    internal static string LiteralBlock(string text)
     {
-        var t = line.TrimStart();
-        if (t.StartsWith("```", StringComparison.Ordinal)) { info = t[3..].Trim(); return true; }
-        if (t.StartsWith("~~~", StringComparison.Ordinal)) { info = t[3..].Trim(); return true; }
-        info = "";
-        return false;
+        int length = 3;
+        foreach (var line in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var trimmed = line.AsSpan().TrimStart();
+            if (!trimmed.IsEmpty && trimmed[0] == '`')
+                length = Math.Max(length, FenceLength(trimmed) + 1);
+        }
+        var fence = new string('`', length);
+        return $"{fence}\n{text}\n{fence}";
     }
 
-    private static (string Code, int Next) CollectFencedCode(string[] lines, int start)
+    private static int FenceLength(ReadOnlySpan<char> line)
     {
-        var code = new List<string>();
-        int i = start + 1;
-        while (i < lines.Length && !TryFence(lines[i], out _))
+        if (line.IsEmpty || line[0] is not ('`' or '~')) return 0;
+        int length = 1;
+        while (length < line.Length && line[length] == line[0]) length++;
+        return length;
+    }
+
+    internal static int FindFenceEnd(string[] lines, int start)
+    {
+        var opening = lines[start].AsSpan().TrimStart();
+        int minimumLength = FenceLength(opening);
+        if (minimumLength < 3) return lines.Length;
+
+        for (int i = start + 1; i < lines.Length; i++)
         {
-            code.Add(lines[i]);
-            i++;
+            var line = lines[i].AsSpan().Trim();
+            if (line.Length >= minimumLength && line[0] == opening[0] && FenceLength(line) == line.Length)
+                return i;
         }
-        int next = i < lines.Length ? i + 1 : i; // skip the closing fence if present
-        return (string.Join("\n", code), next);
+        return lines.Length;
     }
 
     private static (string Text, int Next) CollectQuote(string[] lines, int start)
@@ -313,9 +328,7 @@ public static class MarkdownRenderer
         var muted = style with { Foreground = style.MutedOrForeground };
         return new Border
         {
-            BorderBrush = style.LinkForeground,
-            BorderThickness = new Thickness(3, 0, 0, 0),
-            Padding = new Thickness(12, 2),
+            Padding = new Thickness(15, 2, 12, 2),
             Margin = new Thickness(0, style.FontSize * 0.3, 0, style.FontSize * 0.6),
             Child = Render(text, muted),
         };

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Media;
 using Glint.Services;
 
@@ -8,11 +9,65 @@ namespace Glint;
 internal static class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
+        // UTF-8 output for the messages below (only visible when launched from
+        // a terminal; a WinExe launched elsewhere simply has no console).
+        try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); }
+        catch { /* no console attached */ }
+
+        // The GUI's small argument suite. The full CLI lives in Glint.Cli.exe;
+        // the shared parser still understands it, so a stray CLI flag is
+        // reported instead of rejected.
+        CliOptions opts;
+        try
+        {
+            opts = Cli.Parse(args);
+        }
+        catch (CliUsageException ex)
+        {
+            Console.Error.WriteLine($"glint: {ex.Message}");
+            Console.Error.WriteLine();
+            Cli.PrintGuiUsage(Console.Error);
+            return 2;
+        }
+
+        if (opts.Help)
+        {
+            Cli.PrintGuiUsage(Console.Out);
+            return 0;
+        }
+
+        if (opts.ShowVersion)
+        {
+            Console.WriteLine(Cli.VersionString());
+            return 0;
+        }
+
+        // Glint.exe is the resident agent — headless runs live in Glint.Cli.exe.
+        // Point there instead of silently ignoring the intent.
+        var redirected = new List<string>();
+        if (opts.Prompt is not null || opts.PromptFromStdin)
+            redirected.Add("the prompt");
+        if (opts.Effort is not null) redirected.Add("--effort");
+        if (opts.MaxRounds is not null) redirected.Add("--max-rounds");
+        if (opts.Stream) redirected.Add("--stream");
+        if (opts.Quiet) redirected.Add("--quiet");
+        if (redirected.Count > 0)
+        {
+            try
+            {
+                Console.Error.WriteLine($"glint: these belong to Glint.Cli.exe (headless runs) — " +
+                                        $"starting the resident agent ({string.Join(", ", redirected)})");
+            }
+            catch { /* no console */ }
+        }
+
+        CliOptions.Current = opts;
+
         // Single instance: a second launch exits immediately.
         using var instance = new Mutex(false, "Glint.SingleInstance", out bool isNew);
-        if (!isNew) return;
+        if (!isNew) return 0;
 
         // Physical-pixel DPI awareness (Per-Monitor V2) up front: screenshots,
         // mouse coordinates and window rects must all live in the same space,
@@ -22,9 +77,10 @@ internal static class Program
         SetProcessDpiAwarenessContext(new IntPtr(-4)); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 
         // Optional CLI argument: a starting directory for the agent.
-        BuiltinTools.Configure(args);
+        BuiltinTools.Configure(opts.Workdir);
 
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
+        return 0;
     }
 
     [DllImport("user32.dll")]

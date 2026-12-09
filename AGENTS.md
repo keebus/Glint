@@ -7,59 +7,137 @@ a summary card; clicking it opens the session window where the conversation can 
 
 ## Layout
 
-- `Program.cs` — entry point; single-instance mutex (`Glint.SingleInstance`).
-- `App.axaml.cs` — orchestration: session lifecycle, hotkey, event routing.
-- `Windows/PromptBar` — centered input bar (Enter runs; Esc or click-away closes Glint).
-- `Windows/ProgressOverlay` — top-center window; dual mode: progress (pulse/status/stream)
-  and summary card (`ShowSummary` — markdown-rendered `Strings.Excerpt` of the reply);
-  left-click opens session window, right-click closes Glint (`Dismissed`).
-  `SizeToContent="Height"`.
-- `Windows/ResponseWindow` — session window: markdown-rendered transcript (SelectableTextBlocks,
-  so text stays selectable) + prompt box docked at bottom; continuation runs stream in here
-  (re-renders coalesced via the UI dispatcher); draggable via `BeginMoveDrag` (inputs excluded);
-  Esc/✕ closes Glint (`Dismissed`).
+- `Program.cs` — GUI entry point (WinExe): parses the shared argument suite for
+  its small GUI set (`--workdir`, `--debug`/`--log`, positional directory; CLI-only
+  args are reported, not rejected), single-instance mutex (`Glint.SingleInstance`).
+  Headless runs live in `Glint.Cli.exe`.
+- `Glint.Cli/` — the CLI as a **separate console-subsystem executable**
+  (`Glint.Cli.exe`): thin `Main` over `Cli.Parse`/`Cli.RunAsync` from the Glint
+  assembly via `ProjectReference` (which is why the CLI folder carries the Avalonia
+  dlls — cosmetic). Split out so shells wait for CLI runs (exit codes, redirection)
+  while `Glint.exe` stays a pure WinExe: no console window, no terminal blocking,
+  no stdin-mode guessing. Both projects are in `Glint.slnx` (`dotnet build` at the
+  root builds both); `Glint.csproj` excludes `Glint.Cli/**` from its compile globs.
+- `App.axaml.cs` — orchestration: hotkey, tray icon (Open · Settings · Start/Stop server · Quit),
+  compact session, and shared computer-use frame. `App.Session.cs` owns the window,
+  runner, and history for each session.
+- `Windows/SessionWindow` — one window per session. It animates position and height
+  and fades between its views. Ctrl+Shift+H starts at center, submit docks it at the
+  top, and opening the conversation expands it. Local provider startup confirmation is inline.
+  The window honors the Windows animation setting and stays excluded from captures.
+- `Windows/PromptView` — initial composer (Enter runs, Shift+Enter inserts a line
+  break, Esc or click-away closes). The compact window grows with the editor up
+  to its scroll limit. The conversation composer uses the same keys.
+- `Windows/RunView` — live status, pulsing activity dot and streaming preview, or
+  the markdown summary. Click or Enter expands the conversation, including mid-run.
+  Right-click closes the session.
+- `Windows/ConversationView` — selectable markdown transcript and follow-up composer.
+  Continued runs stream here with re-renders coalesced via the UI dispatcher.
+  Drag the window by its header or double-click it to dock at the top, including
+  during an active run. Esc stops an active request or closes an idle session.
+  Ctrl+N resets the conversation in place, and the first model reply triggers a new title.
+  The ✕ button closes the session. A right-aligned footer
+  shows the real server-reported completion tokens over measured wall time for each
+  exchange when usage is available. The footer stays out of the transcript and Copy.
 - `Windows/MarkdownRenderer.cs` — hand-rolled markdown → Avalonia controls (headings, lists,
   fenced code, quotes, pipe tables, rules; inline bold/italic/code/strike/links). Shared by
   the summary card and the session transcript; themed per window via `MarkdownStyle`.
-- `Windows/WindowPlacement.cs` — DPI-correct placement (physical px vs DIPs; measure after Show).
+- `Windows/WindowPlacement.cs` — window border focus cue and capture exclusion. SessionWindow handles DPI-aware placement.
 - `Windows/ComputerUseFrame.cs` — the thick blue frame around the whole virtual desktop while
   the agent drives the computer (ChatGPT-style). Raw Win32 layered window: per-pixel alpha via
   `UpdateLayeredWindow`, click-through (`WS_EX_TRANSPARENT`), never activates
   (`WS_EX_NOACTIVATE` + `SW_SHOWNOACTIVATE`), out of taskbar/Alt-Tab, excluded from captures.
-  Shown by `App` on `AgentRunner.ComputerUsed` (first `computer` tool call of a run), hidden
-  when the run ends or Glint closes.
+  Shown by `App` while a run owns desktop access, from its first `computer` tool call
+  until the run ends or its session closes.
 - `Services/HotkeyListener.cs` — `RegisterHotKey` Ctrl+Shift+H on a dedicated thread;
   the same thread hosts a `WH_KEYBOARD_LL` hook: while the computer-use frame is up,
   a real-keyboard Esc fires `EscapePressed` and is swallowed (injected keys pass
   through untouched).
 - `Services/AgentRunner.cs` — tool-calling loop; persistent session history (`BeginSession`),
-  rolls back history on cancel/failure. Tool results carrying an `ImageAttachment`
+  rolls back history on cancel/failure. Tools execute on the thread pool (`Task.Run`) —
+  they block (GDI capture, SendInput, file I/O) and the GUI drives the runner from the
+  UI thread. Tool results carrying an `ImageAttachment`
   (screenshots) are followed by a multimodal user message — tool messages are text-only
   on the wire (`ChatMessage.UserContent` + `ImageAttachment` in `LlmClient.cs`).
   Round budget `MaxRounds` (default 64, init property); exhausting it — or detecting a
   stuck loop (3 identical turns in a row) — triggers a tool-less wrap-up call so the
-  user always gets a real report, never just "tool-round limit reached".
+  user always gets a real report, never just "tool-round limit reached". When `Log` is
+  set (debug mode) every round is recorded — thinking, tool calls/results, stuck-loop
+  and wrap-up notes, errors — into `SessionLog`; the log reference is captured at run
+  start so a session swap mid-run never pollutes another session's log. `LastResponseStats`
+  exposes the real tok/s measurement of the turn that produced the final answer (the app
+  hangs it off the transcript exchange as a footer).
 - `Services/LlmClient.cs` — SSE streaming chat + incremental tool-call assembly;
-  multipart (text + image_url) message content.
+  multipart (text + image_url) message content; returns the turn's full
+  reasoning text (`AssistantTurn.Reasoning`) for debug logging. Every request asks
+  for `stream_options.include_usage`, so each turn carries a real generation
+  measurement (`AssistantTurn.Stats` → `TurnStats`: completion tokens from the
+  usage chunk over the request's measured wall time; null when the endpoint
+  doesn't report usage).
+- `Services/Cli.cs` — the shared command-line front end: `CliOptions` parsing
+  (workdir, effort, max-rounds, debug/log, stream, quiet, prompt positional args,
+  help/version), separate usage texts (`PrintCliUsage` / `PrintGuiUsage`) and
+  `Cli.RunAsync` — the headless run (answer → stdout, progress → stderr deduplicated,
+  stdin read until EOF when redirected, Ctrl+C cancels, exit codes 0/1/2/130).
+  NB: inside `namespace Glint.Cli` the bare name `Cli` resolves to the namespace —
+  the CLI project fully qualifies `Glint.Services.Cli`.
+- `Services/SessionLog.cs` — debug-mode session recorder: thinking blocks,
+  tool calls + args, tool results (timing, error flag, screenshots as byte
+  counts), notes and errors; one file per session in `%TEMP%\Glint`.
 - `Services/ComputerUse.cs` — computer use: GDI screen capture → hand-rolled PNG
   encoder (no packages), `SendInput` mouse/keyboard injection, window
   enumeration/focus. Pure physical-pixel virtual-desktop space; dependency-free
   (compiles into standalone test harnesses).
-- `Services/BuiltinTools.cs` — the 11 tools (incl. `computer`: screenshot, click/drag/
-  scroll, type, key/hotkey, list/focus windows — 13 actions behind one tool; and
-  `web_search`: DuckDuckGo html + retry + Instant-Answer-API fallback, or a self-hosted
-  SearXNG via `GLINT_SEARXNG_URL` — selected per call with `provider` or app-wide via
-  `GLINT_SEARCH_PROVIDER`; no API keys; Bing deliberately absent — it serves bot-filler
-  results).
-- `Services/OpenCodeEndpoint.cs` — endpoint resolution: OpenCode config (`~/.config/opencode/
-  opencode.jsonc`, provider `basalt`) → env overrides `GLINT_BASE_URL` / `GLINT_API_KEY` /
-  `GLINT_MODEL` / `GLINT_WORKDIR` → fallback `http://127.0.0.1:8080/v1`.
-- `App.axaml` — global styles (kills the Fluent TextBox focus/pointerover border).
+- `Services/BuiltinTools.cs` — the 13 tools: facade (`Create`, workdir, shared helpers) +
+  domain partials `BuiltinTools.FileTools.cs` (list_directory, read_file, write_file,
+  edit_file, glob, search — glob/search skip `.git`/`.vs`/`bin`/`obj`/`node_modules` and
+  bound the regex with a match timeout + search budget), `BuiltinTools.WebTools.cs`
+  (fetch_url, web_search: DuckDuckGo html + retry + Instant-Answer-API fallback, or a
+  self-hosted SearXNG via `GLINT_SEARXNG_URL` — selected per call with `provider` or
+  app-wide via `GLINT_SEARCH_PROVIDER`; no API keys; Bing deliberately absent — it serves
+  bot-filler results; one pooled HttpClient, per-call timeouts),
+  `BuiltinTools.ShellTools.cs` (run_shell, open_path), `BuiltinTools.ComputerTool.cs`
+  (computer: screenshot, click/drag/scroll, type, key/hotkey, list/focus windows —
+  13 actions behind one tool) and `BuiltinTools.MemoryTools.cs` (remember, forget —
+  the memory skills, backed by `MemoryStore`).
+- `Services/MemoryStore.cs` — long-term memory: `%APPDATA%\Glint\memory.md` (override:
+  `GLINT_MEMORY`), one `- ` bullet line per note, entries capped at 500 chars. The
+  remember/forget tools mutate it; `AgentRunner` appends `SystemSection()` (the
+  convention + current entries) to the system prompt of every run and refreshes the
+  live session's system message when memory changes mid-session (only when it differs).
+  An explicit persistence exception, by user request.
+- `Services/PromptEffort.cs` — the leading-`!` effort-marker convention, owned in one
+  place (GUI submissions and CLI prompts both go through `PromptEffort.Split`): default
+  `low`, `!` medium, `!!` high, `!!!` max; the prompt-box ❯ icon shows the level by
+  color (gray → blue → yellow → red — `EffortMarker`).
+- `Windows/Transcript.cs` — session-transcript exchange formatting (`❯ prompt` blocks),
+  shared by App and ConversationView so preview and finished transcript never drift;
+  `SplitExchanges` cuts a transcript back into its ❯-delimited exchanges so each
+  response can carry its own tok/s footer.
+- `Services/OpenCodeEndpoint.cs` — automatic endpoint resolution: the selected model
+  and provider in OpenCode config, with `GLINT_BASE_URL`, `GLINT_API_KEY`, and
+  `GLINT_MODEL` overrides. The fallback base URL is `http://127.0.0.1:8080/v1`.
+- `Windows/SettingsWindow` — tray Settings with Providers and Models panels.
+  `Services/ModelSettings.cs` saves the configuration to `%APPDATA%\Glint\settings.json`
+  and resolves the default for new GUI sessions and CLI runs. Automatic uses
+  `OpenCodeEndpoint`. `ProviderKey` encrypts saved keys using Windows DPAPI.
+  Ctrl+Tab in a session cycles the configured models, saves the new default, and
+  briefly shows the selection. Each run captures its model connection at submit.
+- `Services/LocalProviderLauncher.cs` — runs a saved launch command in hidden
+  Command Prompt for a loopback provider and waits up to two minutes for its
+  OpenAI-compatible `/models` route. Concurrent callers share the startup.
+  The tray probes the selected provider every four seconds and can stop the
+  process tree it launched. Menu items are found by header because the XAML
+  name generator only emits fields for StyledElement roots.
+- `App.axaml` — tray icon + context menu (Open · Settings · Start server / Stop server · Quit) and
+  global styles (kills the Fluent TextBox focus/pointerover border).
 
 ## Build & run
 
 ```powershell
-dotnet build -c Release        # exe: bin\Release\net10.0-windows10.0.26100.0\Glint.exe
+dotnet build -c Release        # Glint.slnx: builds both projects
+# GUI exe: bin\Release\net10.0-windows10.0.26100.0\Glint.exe          (WinExe)
+# CLI exe: Glint.Cli\bin\Release\net10.0-windows10.0.26100.0\Glint.Cli.exe (console)
 ```
 
 Kill the running instance **before rebuilding** (it locks the exe):
@@ -69,21 +147,57 @@ Kill the running instance **before rebuilding** (it locks the exe):
 built exe** so what's resident is always the latest build. Relaunch detached:
 `Start-Process bin\Release\net10.0-windows10.0.26100.0\Glint.exe`.
 
+`Glint.exe` is a pure WinExe (no console window, terminal launches return immediately);
+`Glint.Cli.exe` is console-subsystem so shells wait for it and exit codes work.
+
+## CLI mode & debug mode
+
+- `Glint.Cli.exe "prompt"` — headless run with the full tool set: answer → stdout,
+  progress → stderr (deduplicated), Ctrl+C cancels. Suite: `--workdir`,
+  `--effort low|medium|high|max`, `--max-rounds`, `--debug`, `--log <path>`,
+  `--stream`, `--quiet`, `--help`, `--version`. A leading `!` steps effort up
+  (`!` medium · `!!` high · `!!!` max; default `low`, ignored when `--effort` is
+  given); stdin is read when redirected or with `-`. Exit codes: 0 ok · 1 error ·
+  2 usage · 130 cancelled. `GLINT_DEBUG=1` / `GLINT_LOG=<path>` mirror the flags.
+  `Glint.exe` is the resident agent — a prompt passed to it is redirected with a
+  note pointing at Glint.Cli.exe.
+- `--debug` records the **full session** — thinking blocks, tool calls + args, tool results
+  (timing, error flags, screenshots as byte counts), notes, errors — to
+  `%TEMP%\Glint\glint-<session>.log`. GUI: one file per session (flushed after every run
+  and on session destroy; path shown on the summary card and once in the transcript).
+  CLI: path printed at the end. These logs show where the agent struggles — use them to
+  build better tools.
+
+## Memory — the remember/forget skills
+
+- Glint's first skills: **remember** and **forget** — tools backed by `MemoryStore`.
+- When the user explicitly asks to remember something, the agent calls `remember` with a
+  brief note (a few sentences max, normalized to one line); it is appended to
+  `%APPDATA%\Glint\memory.md` (`GLINT_MEMORY` overrides the path; duplicates are skipped).
+  `forget` removes entries whose line contains a distinctive phrase (case-insensitive
+  substring) and reports what was removed — or lists current entries when nothing matched.
+- The file is auto-loaded: entries + the remember/forget convention are appended to the
+  system prompt of every run (`AgentRunner.BuildSystemPrompt` → `MemoryStore.SystemSection`),
+  and a running session's system message is refreshed when memory changes mid-session.
+- The memory file is hand-editable; only `- ` bullet lines are managed by the tools,
+  everything else in the file is preserved.
+
 ## Product rules (do not regress)
 
-- Exactly **one session at a time**: every Ctrl+Shift+H invocation cancels any run and
-  closes the session (`App.CloseGlint`, generation counter `_sessionGen` guards stale runs).
-- **Closing Glint is one path** (`App.CloseGlint`): Esc or click-away on the prompt bar,
-  Esc/right-click on the top window, Esc/✕ on the session window — and the hotkey's clean
-  slate — all cancel any run in flight (**model request included**), wipe the session and
-  hide every window plus the computer-use frame. While the frame is up, a real-keyboard
-  Esc anywhere routes here too (the agent's injected Esc presses don't). A window hiding
-  through a close action always means Glint closed and nothing is left alive; only a live
-  session's internal transitions (bar → overlay → session window) hide without closing.
-- **No Windows toasts** — the top window is the report surface; no registry entries, no logs,
-  no temp files, no history (zero traces; everything dies with the process).
-- Continuation runs happen **only inside the session window** (no overlay, no card).
-- All windows share width 820; UI font sizes were bumped ×1.25 — keep proportions consistent.
+- **One compact session at a time**: Ctrl+Shift+H dismisses an open prompt or replaces
+  a top card with a fresh prompt. Expanded conversations stay open and can each run
+  follow-ups with their own history.
+- **Closing a session** through idle Esc, prompt click-away, top-card right-click, ✕, or
+  compact-session replacement closes its window and cancels its active model request.
+  The same window stays visible while switching views. Only one run can drive the
+  desktop at a time. While the computer-use frame is up, real-keyboard Esc cancels the
+  request that owns it and keeps its session open. Injected Esc still reaches the app being driven.
+- **No Windows toasts** — the top window is the report surface. Conversation history
+  stays in memory. Persistence is limited to opt-in debug logs in `%TEMP%\Glint`,
+  explicit notes in `memory.md`, and the saved provider and model settings.
+- Continuation runs start in the expanded session. Double-clicking its header
+  can dock the same window and show live progress without interrupting the run.
+- The session window is 820 DIPs wide where the display allows; UI font sizes were bumped ×1.25 — keep proportions consistent.
 
 ## Avalonia 11.3.23 gotchas (hard-won)
 
@@ -120,7 +234,7 @@ The `computer` tool gives the agent eyes and hands on the desktop:
   a PNG chunk's length field is the *data* byte count only, not type+data). The scale
   factor back to screen pixels is reported in the tool result so the model can map
   image coords → click coords.
-- **Glint's own windows** (prompt bar, overlay, session window) are marked
+- **Glint's session window** is marked
   `WDA_EXCLUDEFROMCAPTURE` on `Opened` — keep those hooks, otherwise the agent sees
   its own UI in every screenshot. The computer-use frame gets the same treatment
   (at creation) — the agent must never see its own indicator.
@@ -128,7 +242,7 @@ The `computer` tool gives the agent eyes and hands on the desktop:
   until the run ends/Glint closes. It must stay click-through and
   never steal focus, or the agent's typing/clicks land on the wrong window.
 - **Esc is the interrupt while in computer use**: with the frame up, a real-keyboard
-  Esc runs `App.CloseGlint` (run + model request killed, frame down) and is swallowed,
+  Esc cancels the request driving the desktop, keeps the window open, and is swallowed,
   so the app being driven never sees it. Detection is a `WH_KEYBOARD_LL` hook that
   ignores injected keys — the agent's own Esc presses in the target app still work
   and don't shut Glint down.
@@ -150,6 +264,10 @@ The `computer` tool gives the agent eyes and hands on the desktop:
 
 ## Testing notes
 
+- CLI smoke tests run headlessly against the local endpoint:
+  `Glint.Cli.exe --debug "..."` — check the exit code and the `%TEMP%\Glint\*.log`
+  it prints (thinking blocks, tool calls/results). `--quiet` for clean output;
+  pipe a prompt in via stdin to test that path too.
 - Headless checks: enumerate windows per-PID + inject keys via `keybd_event` (pwsh 7).
   Synthetic input focus is flaky (Windows foreground lock); physical hotkeys always work.
 - Service-level E2E without the UI: a temp console project with a `ProjectReference`
@@ -159,7 +277,6 @@ The `computer` tool gives the agent eyes and hands on the desktop:
   harness for capture/input unit checks.
 - Screenshots (BitBlt + System.Drawing) require **Windows PowerShell 5.1**; its Add-Type
   compiler is C#5 (no `out uint`, no string interpolation). pwsh 7 lacks System.Drawing refs.
-- Endpoint: local Basalt server on `127.0.0.1:8080` (model `qwen4-35b-a3b`). Its KV pool is
-  elastic — `--max-context` is a ceiling, not a reservation, so context size costs nothing idle.
+- Debug logs read the model's context window when the endpoint provides it.
 - DuckDuckGo rate-limits burst queries (HTTP 202 anomaly pages); the tool retries once and
   falls back to the Instant Answer API before reporting failure.

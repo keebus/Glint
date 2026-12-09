@@ -1,0 +1,47 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+
+namespace Glint.Windows;
+
+public partial class PromptView : UserControl
+{
+    public event Action<string>? Submitted;
+    internal event Action? ContentSizeChanged;
+
+    private readonly EffortMarker _effort;
+
+    public PromptView()
+    {
+        InitializeComponent();
+        _effort = new EffortMarker(Input, EffortIcon);
+        Input.TextChanged += (_, _) => ContentSizeChanged?.Invoke();
+        Input.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Enter || e.KeyModifiers == KeyModifiers.Shift) return;
+            e.Handled = true;
+            Submit();
+        }, RoutingStrategies.Tunnel);
+    }
+
+    public void FocusInput() => Input.Focus();
+
+    internal void SetModelNotice(string? message)
+    {
+        ModelNotice.Text = message;
+        ModelNotice.IsVisible = message is not null;
+        ContentSizeChanged?.Invoke();
+    }
+
+    public void Reset()
+    {
+        Input.Text = "";
+        _effort.Reset();
+    }
+
+    private void Submit()
+    {
+        if (_effort.GetSubmission() is { } submission)
+            Submitted?.Invoke(submission);
+    }
+}

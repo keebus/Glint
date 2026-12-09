@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using Glint.Services;
@@ -8,43 +10,22 @@ namespace Glint;
 
 public partial class App : Application
 {
-    private PromptBar? _bar;
-    private ProgressOverlay? _progress;
-    private ResponseWindow? _response;
+    private Session? _compactSession;
     private HotkeyListener? _hotkeys;
-    private ComputerUseFrame? _computerFrame;
-
-    private AgentRunner? _runner;
-    private LlmClient? _llm;
-    private CancellationTokenSource? _cts;
-
-    // Generated once per session (first reply) from the conversation; null
-    // means the header falls back to a summary of the latest prompt.
-    private string? _title;
-
-    // Bumped whenever the session is destroyed (hotkey invocation). Runs
-    // started in an older session discard their results instead of
-    // corrupting the new one.
-    private int _sessionGen;
-
-    // True while a run continues inside the session window: progress then
-    // streams there instead of the top window, and nothing else appears.
-    private bool _continueMode;
-
-    // Prompt of the run in flight — used when the first run is promoted into
-    // the session window mid-flight (↵/click on the focused top window).
-    private string? _runPrompt;
-
-    // True when the first run (started from the prompt bar) was promoted into
-    // the session window while still running: status and streaming then follow
-    // it there instead of the top window, and the finished reply lands in the
-    // transcript instead of the summary card.
-    private bool _runInSession;
-
-    // State of the current session, mirrored in the session window.
-    private string? _lastResponse;
-    private string _lastPrompt = "";
-    private string _transcript = "";
+    private readonly ComputerUseFrame _computerFrame = new();
+    private readonly SemaphoreSlim _computerGate = new(1, 1);
+    private Session? _computerSession;
+    private Func<Session>? _newSession;
+    private SettingsWindow? _settingsWindow;
+    private sealed record ModelConnection(EndpointInfo Endpoint, LlmClient Client, LocalProviderLauncher? Launcher);
+    private ModelConnection? _connection;
+    private readonly List<LocalProviderLauncher> _providerLaunchers = [];
+    private LocalProviderLauncher? _localProvider => _connection?.Launcher;
+    private TrayIcon? _trayIcon;
+    private NativeMenuItem? _startServerItem;
+    private NativeMenuItem? _stopServerItem;
+    private DispatcherTimer? _serverTimer;
+    private LocalProviderLauncher? _serverProbeInFlight;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -52,316 +33,239 @@ public partial class App : Application
     {
         base.OnFrameworkInitializationCompleted();
 
-        var endpoint = OpenCodeEndpoint.Resolve();
-        var llm = new LlmClient(endpoint);
-        _llm = llm;
         var tools = BuiltinTools.Create();
-
-        // One runner for the whole app life; each hotkey invocation starts a
-        // fresh session — Glint keeps exactly one session at a time.
-        _runner = new AgentRunner(llm, tools, BuiltinTools.WorkingDirectory);
-        _runner.StatusChanged += s => Dispatcher.UIThread.Post(() =>
+        var workdir = BuiltinTools.WorkingDirectory;
+        var options = CliOptions.Current;
+        bool usedConfiguredPath = false;
+        string GetLogPath(SessionLog log)
         {
-            if (_continueMode) _response?.SetStatus(s);
-            else _progress?.SetStatus(s);
-        });
-        _runner.DeltaText += d => Dispatcher.UIThread.Post(() =>
-        {
-            if (_continueMode) _response?.AppendStream(d);
-            else _progress?.AppendStream(d);
-        });
-        _runner.StreamReset += () => Dispatcher.UIThread.Post(() =>
-        {
-            if (_continueMode) _response?.ClearStream();
-            else _progress?.ClearStream();
-        });
+            if (options.LogPath is not { } path) return log.DefaultPath;
+            if (!usedConfiguredPath)
+            {
+                usedConfiguredPath = true;
+                return path;
+            }
+            return Path.Combine(Path.GetDirectoryName(path) ?? "",
+                $"{Path.GetFileNameWithoutExtension(path)}-{log.SessionId}{Path.GetExtension(path)}");
+        }
 
-        // While the agent drives the computer, frame the whole screen in blue
-        // (ChatGPT-style) so it's always obvious the machine is being operated.
-        _computerFrame = new ComputerUseFrame();
-        _runner.ComputerUsed += () => Dispatcher.UIThread.Post(ShowComputerFrame);
-
-        _bar = new PromptBar();
-        _bar.Submitted += OnPromptSubmitted;
-        _bar.Dismissed += CloseGlint;
-
-        _progress = new ProgressOverlay();
-        _progress.Clicked += OnSummaryClicked;
-        _progress.Dismissed += CloseGlint;
-
-        _response = new ResponseWindow();
-        _response.ContinueSubmitted += OnContinueSubmitted;
-        _response.Dismissed += CloseGlint;
+        _newSession = () => new Session(this, _connection!, tools, workdir,
+            options.Debug ? SessionLog.Create("gui", _connection!.Endpoint, workdir,
+                "low ('!' markers: ! medium · !! high · !!! max)", tools) : null,
+            GetLogPath);
 
         _hotkeys = new HotkeyListener();
         _hotkeys.Pressed += () => Dispatcher.UIThread.Post(OnHotkeyPressed);
-        // Real-keyboard Esc while the computer-use frame is up = interrupt:
-        // the one close path, killing the run and its model request at once.
-        // (Injected keys never reach here — the hook lets them through.)
-        _hotkeys.EscapePressed += () => Dispatcher.UIThread.Post(() =>
+        _hotkeys.EscapePressed += () =>
         {
-            if (_hotkeys.ComputerUseArmed) CloseGlint();
-        });
+            // Esc interrupts the session that owned the desktop when the key was pressed.
+            var session = Volatile.Read(ref _computerSession);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(session, _computerSession)) session?.CancelRun();
+            });
+        };
         _hotkeys.Start();
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            desktop.Exit += (_, _) => { _hotkeys.Dispose(); _serverTimer?.Stop(); };
 
         if (!_hotkeys.Registered)
-            _progress.ShowSummary("Ctrl+Shift+H is already used by another app — hotkey not registered.");
+            new SessionWindow().ShowSummary("Ctrl+Shift+H is already used by another app.",
+                "Hotkey unavailable", warning: true);
+
+        if (TrayIcon.GetIcons(this) is { Count: > 0 } icons)
+        {
+            _trayIcon = icons[0];
+            // The XAML name generator only emits fields for StyledElement roots and
+            // Application is not one, so the server entries are picked out of the menu
+            // by their headers.
+            foreach (NativeMenuItem item in _trayIcon.Menu!.Items.OfType<NativeMenuItem>())
+            {
+                if (item.Header == "Start server") _startServerItem = item;
+                else if (item.Header == "Stop server") _stopServerItem = item;
+            }
+        }
+        _serverTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _serverTimer.Tick += (_, _) => _ = ProbeServerAsync();
+        try
+        {
+            ConfigureEndpoint(ModelSettings.Load(ModelSettings.FilePath).ResolveEndpoint());
+        }
+        catch (Exception ex) when (ModelSettings.IsReadError(ex))
+        {
+            // Opening a prompt will show Settings so the user can repair the configuration.
+            SetServerMenu(running: false);
+        }
+    }
+
+    private void ConfigureEndpoint(EndpointInfo endpoint)
+    {
+        if (endpoint == _connection?.Endpoint) return;
+        var launcher = _providerLaunchers.Find(candidate => candidate.Matches(endpoint));
+        if (launcher is null && endpoint.Launch is { } launch)
+        {
+            launcher = new LocalProviderLauncher(endpoint, launch);
+            _providerLaunchers.Add(launcher);
+        }
+        _connection = new ModelConnection(endpoint, new LlmClient(endpoint), launcher);
+        SetServerMenu(running: false);
+        if (_localProvider is null) _serverTimer?.Stop();
+        else
+        {
+            _serverTimer?.Start();
+            _ = ProbeServerAsync();
+        }
+    }
+
+    private (ModelConnection Connection, string Name)? SwitchModel(Guid? currentModelId, string path)
+    {
+        var settings = ModelSettings.Load(path);
+        if (settings.NextModel(currentModelId) is not { } next) return null;
+
+        var selected = settings with { DefaultModelId = next.Id };
+        var endpoint = selected.ResolveEndpoint();
+        if (settings.DefaultModelId != next.Id) selected.Save(path);
+        ConfigureEndpoint(endpoint);
+        _settingsWindow?.UseActiveModel(next.Id);
+        return (_connection!, next.Name);
     }
 
     private void OnHotkeyPressed()
     {
-        // Pressing the hotkey while the bar is open closes it (same as Esc).
-        if (_bar is { IsVisible: true })
+        if (_compactSession is { IsExpanded: false } compact)
         {
-            _bar.Hide();
+            bool wasPromptOpen = compact.IsPromptOpen;
+            compact.Close();
+            if (wasPromptOpen) return;
+        }
+
+        ShowNewPrompt();
+    }
+
+    private void OnTrayOpen(object? sender, EventArgs e)
+    {
+        if (_compactSession is { IsExpanded: false } compact) compact.Activate();
+        else ShowNewPrompt();
+    }
+
+    private void OnTraySettings(object? sender, EventArgs e) => ShowSettings();
+
+    private void ShowSettings()
+    {
+        if (_settingsWindow is { } open)
+        {
+            if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
+            open.Activate();
             return;
         }
 
-        // One invocation = one clean slate: cancel any run in flight,
-        // close the current session, then show the bar.
-        CloseGlint();
-        ShowBar();
+        var window = new SettingsWindow();
+        _settingsWindow = window;
+        window.SettingsSaved += ConfigureEndpoint;
+        window.Closed += (_, _) => _settingsWindow = null;
+        window.Show();
     }
 
-    /// <summary>
-    /// The one way Glint closes: cancels any run in flight (the model request
-    /// with it), wipes the session and hides every window plus the computer-use
-    /// frame. Every close affordance routes here — Esc or click-away on the
-    /// prompt bar, Esc/right-click on the top window, Esc/✕ on the session
-    /// window — as does the hotkey's clean slate. So a window hiding through a
-    /// close action always means Glint closed and nothing is left alive; the
-    /// only hides that aren't closes are a live session's internal transitions
-    /// (bar → overlay → session window).
-    /// </summary>
-    private void CloseGlint()
+    private void OnTrayQuit(object? sender, EventArgs e)
     {
-        if (_cts is { IsCancellationRequested: false })
-            _cts.Cancel();
-
-        _sessionGen++;
-        _continueMode = false;
-        _runInSession = false;
-        _runPrompt = null;
-        _runner?.BeginSession();
-        _transcript = "";
-        _lastResponse = null;
-        _lastPrompt = "";
-        _title = null;
-        _bar?.Hide();
-        _progress?.End();
-        _response?.Hide();
-        HideComputerFrame();
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            desktop.Shutdown();
     }
 
-    // Computer-use mode = blue frame up + real-keyboard Esc armed as the
-    // interrupt (the hook ignores injected keys, so the agent's own Esc
-    // presses in the app it drives keep working).
-    private void ShowComputerFrame()
+    private void OnTrayStartServer(object? sender, EventArgs e) => _ = StartServerAsync();
+
+    private void OnTrayStopServer(object? sender, EventArgs e) => _ = StopServerAsync();
+
+    /// <summary>Refreshes the tray menu's server entries and tooltip from the real state.</summary>
+    private async Task ProbeServerAsync()
     {
-        _computerFrame?.Show();
-        if (_hotkeys is not null) _hotkeys.ComputerUseArmed = true;
-    }
-
-    private void HideComputerFrame()
-    {
-        _computerFrame?.Hide();
-        if (_hotkeys is not null) _hotkeys.ComputerUseArmed = false;
-    }
-
-    private void ShowBar()
-    {
-        if (_bar is null) return;
-        _bar.Reset();
-        _bar.Present();
-    }
-
-    private async void OnPromptSubmitted(string prompt)
-    {
-        _bar?.Hide();
-        _response?.Hide();
-
-        await RunAgentAsync(prompt, continueSession: false);
-    }
-
-    private void OnContinueSubmitted(string prompt)
-    {
-        if (_cts is not null) return; // a run is already in flight
-        _ = RunAgentAsync(prompt, continueSession: true);
-    }
-
-    private async Task RunAgentAsync(string prompt, bool continueSession)
-    {
-        if (_runner is null) return;
-
-        int gen = _sessionGen;
-        var cts = new CancellationTokenSource();
-        _cts = cts;
-        _continueMode = continueSession;
-        _runPrompt = prompt;
-        _runInSession = false;
-
-        // A leading "!" marks a high-thinking-effort run; the marker itself is
-        // not part of the prompt the model sees.
-        string trimmed = prompt.TrimStart();
-        bool highEffort = trimmed.StartsWith('!');
-        string modelPrompt = (highEffort ? trimmed[1..] : prompt).TrimStart();
-        string effort = highEffort ? "high" : "medium";
-
-        if (continueSession)
-            _response?.BeginRun(prompt);   // everything happens in the window
-        else
-            _progress?.Begin();
-
+        var provider = _localProvider;
+        if (provider is null || ReferenceEquals(_serverProbeInFlight, provider)) return;
+        _serverProbeInFlight = provider;
         try
         {
-            var final = await _runner.RunAsync(modelPrompt, cts.Token, effort);
-            if (gen != _sessionGen) return; // session destroyed meanwhile — drop the result
-
-            _lastResponse = final;
-            _lastPrompt = prompt;
-            _transcript = AppendExchange(_transcript, prompt, final);
-
-            if (continueSession || _runInSession)
-            {
-                _response?.UpdateTranscript(prompt, _transcript);
-            }
-            else
-            {
-                // The top window becomes the summary card — no toast.
-                // Markdown excerpt: keeps the reply's opening structure intact.
-                _progress?.ShowSummary(Strings.Excerpt(final, 320));
-            }
-
-            // One-shot title for the session window header (first reply; a
-            // promoted run counts as the first reply too).
-            if (!continueSession && _title is null) _ = GenerateTitleAsync(prompt, final, gen);
-        }
-        catch (OperationCanceledException)
-        {
-            if (gen != _sessionGen) return; // cancelled by the invocation that reset everything
-
-            if (continueSession || _runInSession)
-            {
-                if (_response is { IsVisible: true }) _response?.ShowCancelled();
-            }
-            else
-            {
-                _progress?.End();
-            }
-        }
-        catch (Exception ex)
-        {
-            if (gen != _sessionGen) return;
-
-            var message = $"Glint run failed.\n\n{ex.Message}";
-
-            _lastResponse = message;
-            _lastPrompt = prompt;
-            _transcript = AppendExchange(_transcript, prompt, message);
-
-            if (continueSession || _runInSession)
-            {
-                _response?.UpdateTranscript(prompt, _transcript);
-                if (_response is { IsVisible: false })
-                    _progress?.ShowSummary("Run failed — click for details.");
-            }
-            else
-            {
-                _progress?.ShowSummary("Run failed — click for details.");
-            }
+            bool running = await provider.IsReachableAsync(CancellationToken.None);
+            if (ReferenceEquals(_localProvider, provider)) SetServerMenu(running);
         }
         finally
         {
-            if (gen == _sessionGen)
-            {
-                _continueMode = false;
-                _runInSession = false;
-                _runPrompt = null;
-                _response?.EndRun();
-                HideComputerFrame(); // the agent stopped driving the computer
-            }
-            if (ReferenceEquals(_cts, cts))
-                _cts = null;
-            cts.Dispose();
+            if (ReferenceEquals(_serverProbeInFlight, provider)) _serverProbeInFlight = null;
         }
     }
 
-    private void OnSummaryClicked()
+    private void SetServerMenu(bool running)
     {
-        // A run is in flight and still on the top window: promote it into the
-        // session window whatever stage it's at — the prompt bar's run moves
-        // there, status and streaming follow it, and the finished reply lands
-        // in the transcript. (A cancelled run was already destroyed: skip.)
-        if (_cts is { IsCancellationRequested: false })
-        {
-            if (_runInSession) return; // already promoted
-
-            var prompt = _runPrompt ?? "";
-            _progress?.End();
-            _runInSession = true;
-            _continueMode = true;
-            _response?.Present(prompt, "");
-            _response?.BeginRun(prompt);
-            return;
-        }
-
-        if (_lastResponse is null)
-        {
-            // Nothing to open (e.g. the startup hotkey-conflict warning): click just dismisses.
-            _progress?.End();
-            return;
-        }
-
-        _progress?.End();
-        _response?.Present(_lastPrompt, _transcript);
-        _response?.SetRunning(false);
+        if (_startServerItem is not null) _startServerItem.IsVisible = !running && _localProvider is { IsStarting: false };
+        if (_stopServerItem is not null) _stopServerItem.IsVisible = _localProvider is { IsStarting: false, CanStop: true };
+        if (_trayIcon is not null)
+            _trayIcon.ToolTipText = running && _localProvider is { } provider
+                ? $"Glint — {Strings.Trunc(provider.Name, 64)} is online" : "Glint";
     }
 
-    /// <summary>
-    /// One-shot title request for the session window header: asks the model
-    /// for a very short title of the first exchange. Best effort — on any
-    /// failure the header keeps its prompt-summary fallback.
-    /// </summary>
-    private async Task GenerateTitleAsync(string prompt, string response, int gen)
+    private async Task StartServerAsync()
     {
-        if (_llm is null) return;
+        if (_localProvider is not { } provider) return;
         try
         {
-            var conversation =
-                $"User: {prompt}\nAssistant: {Strings.Excerpt(response, 1000)}";
-            var turn = await _llm.ChatAsync(new List<ChatMessage>
-            {
-                ChatMessage.Of("system",
-                    "You name conversations. Reply with ONLY a short title for the " +
-                    "conversation below: at most 6 words, no quotes, no trailing " +
-                    "punctuation, in the conversation's language."),
-                ChatMessage.Of("user", conversation),
-            }, Array.Empty<ToolSpec>(), onDelta: null, onReasoning: null, CancellationToken.None);
-
-            if (gen != _sessionGen) return; // session destroyed meanwhile
-
-            var title = turn.Content
-                .Trim()
-                .Trim('"', '\'', '`', '*', '#')
-                .ReplaceLineEndings(" ")
-                .Trim();
-            if (title.Length == 0) return;
-            title = Strings.Trunc(title, 60);
-
-            _title = title;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (gen == _sessionGen) _response?.SetTitle(title);
-            });
+            await provider.StartAndWaitAsync(CancellationToken.None);
         }
-        catch
+        catch (Exception ex)
         {
-            // title is cosmetic; the fallback stands
+            new SessionWindow().ShowSummary(ex.Message, provider.Name, warning: true);
         }
+        await ProbeServerAsync();
     }
 
-    private static string AppendExchange(string existing, string prompt, string response) =>
-        string.IsNullOrEmpty(existing)
-            ? $"❯ {prompt}\n\n{response}"
-            : existing.TrimEnd() + "\n\n" + $"❯ {prompt}\n\n{response}";
+    private async Task StopServerAsync()
+    {
+        if (_localProvider is not { } provider) return;
+        try
+        {
+            await provider.StopAsync();
+        }
+        catch (Exception ex)
+        {
+            new SessionWindow().ShowSummary(ex.Message, provider.Name, warning: true);
+        }
+        await ProbeServerAsync();
+    }
+
+    private void ShowNewPrompt()
+    {
+        if (_connection is null)
+        {
+            ShowSettings();
+            return;
+        }
+        _compactSession = _newSession!();
+        _compactSession.ShowPrompt();
+    }
+
+    private void SetCompactSession(Session session)
+    {
+        if (_compactSession is { IsExpanded: false } compact && !ReferenceEquals(compact, session))
+            compact.Close();
+        _compactSession = session;
+    }
+
+    private void OnSessionClosed(Session session)
+    {
+        if (ReferenceEquals(_compactSession, session)) _compactSession = null;
+        HideComputerFrame(session);
+    }
+
+    private void ShowComputerFrame(Session session)
+    {
+        _computerFrame.Show();
+        Volatile.Write(ref _computerSession, session);
+        if (_hotkeys is not null) _hotkeys.ComputerUseArmed = true;
+    }
+
+    private void HideComputerFrame(Session session)
+    {
+        if (!ReferenceEquals(_computerSession, session)) return;
+        if (_hotkeys is not null) _hotkeys.ComputerUseArmed = false;
+        Volatile.Write(ref _computerSession, null);
+        _computerFrame.Hide();
+    }
 }

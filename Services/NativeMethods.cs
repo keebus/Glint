@@ -20,6 +20,13 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SystemParametersInfo(int uiAction, int uiParam, out RECT pvParam, int fWinIni);
 
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemSetting(uint action, uint parameter, out int value, uint flags);
+
+    public static bool AnimationsEnabled() =>
+        !GetSystemSetting(0x1042 /* SPI_GETCLIENTAREAANIMATION */, 0, out var enabled, 0) || enabled != 0;
+
     /// <summary>Work area of the primary screen in physical pixels (excludes the taskbar).</summary>
     public static PixelRect GetWorkArea()
     {
@@ -276,6 +283,12 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "PostThreadMessageW")]
+    public static extern bool PostThreadMessage(uint threadId, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr GetModuleHandle(string? lpModuleName);

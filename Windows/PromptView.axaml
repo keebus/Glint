@@ -1,0 +1,17 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Glint.Windows.PromptView">
+  <Grid Margin="18,12" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="14">
+    <Border Classes="signalTile" Width="36" Height="36" VerticalAlignment="Top">
+      <TextBlock x:Name="EffortIcon" Text="❯" FontSize="18.75" FontWeight="SemiBold"
+                 Foreground="#98ADBF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <TextBox x:Name="Input" Grid.Column="1" Classes="composer"
+             FontSize="18.75" MaxHeight="220" AcceptsReturn="True" TextWrapping="Wrap"
+             ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="Ask Glint anything…"
+             AutomationProperties.Name="Prompt"/>
+    <TextBlock x:Name="ModelNotice" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"
+               FontSize="14" Foreground="#A1EAF1" IsVisible="False"
+               TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+  </Grid>
+</UserControl>

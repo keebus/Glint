@@ -1,149 +1,85 @@
 # Glint
 
-A tiny always-resident agent for Windows: press **Ctrl+Shift+H**, type a prompt,
-and a local LLM runs it with real tools — then reports back in a small
-always-on-top card at the top of the screen.
+Glint is a Windows tray agent for quick tasks. Press **Ctrl+Shift+H** from anywhere, give it a prompt, and watch the answer stream in a compact card at the top of your screen. Open the card to continue the conversation in the same window.
 
-- **Ctrl+Shift+H** → a slick prompt bar appears top-most, centered on the screen.
-  Every invocation destroys the current session — Glint keeps exactly
-  **one session at a time**.
-- **↵** runs the agent. A minimal, rounded, always-on-top window (top-center)
-  shows a pulsing dot, cross-fading status lines and the tail of the model's
-  streaming output.
-- **Esc** closes the bar. **Ctrl+Shift+H again while running** cancels the run.
-- When done, that same top window turns into a **summary card** — no toasts.
-  **Click it** to open the session window: the full response on top, an empty
-  prompt box at the bottom (drag the window around by its background or
-  header). Type a follow-up and press **↵**: the session continues entirely
-  inside that window — status and the reply stream right in the transcript.
-  The card stays until clicked, **right-clicked** (dismisses the card and
-  wipes the session), or replaced by the next Ctrl+Shift+H.
-- Results render as **markdown** — headings, **bold**, `code`, lists, tables,
-  links — in both the summary card and the session window.
-- **No traces**: no logs, no temp files, no history, no registry entries.
-  Everything lives in memory and dies with the process.
+Use your own OpenAI-compatible model, either on your machine or through a hosted provider. Glint can work with files, run PowerShell, search the web, and interact with your desktop. A separate CLI brings the same agent to scripts and terminals.
 
-## Model endpoint
+![An example Glint conversation with a Markdown reply and a follow-up composer](Assets/glint-session.png)
 
-By default Glint runs on **Qwen4 35B A3B (Basalt)**, resolved at startup
-from OpenCode's configuration:
+## Get started
 
-- `~/.config/opencode/opencode.json(c)` → provider `basalt` → `options.baseURL`
-- `~/.local/share/opencode/auth.json` → API key (if any)
-- fallback: `http://127.0.0.1:8080/v1`
+You'll need a Windows desktop, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and an OpenAI-compatible endpoint. Choose a model that supports tool calling for agent tasks and image input for desktop screenshots.
 
-Overrides (environment variables):
-
-| Variable             | Purpose                        |
-|----------------------|--------------------------------|
-| `GLINT_BASE_URL` | OpenAI-compatible base URL     |
-| `GLINT_API_KEY`  | Bearer token                   |
-| `GLINT_MODEL`    | Model id (default `qwen4-35b-a3b`) |
-| `GLINT_WORKDIR`  | Agent working directory        |
-
-You can also pass a starting directory as the first CLI argument:
-`Glint.exe D:\dev\myproject`
-
-## Tools
-
-The agent has the typical local coding / computer-use harness tools:
-
-`list_directory`, `read_file`, `write_file`, `edit_file`, `glob`, `search`
-(regex), `run_shell` (PowerShell, with timeout), `fetch_url`,
-`web_search` (DuckDuckGo or a self-hosted SearXNG — no API keys), `open_path`,
-`computer`.
-
-Relative paths resolve against the working directory (default: your user
-profile). Tool output is truncated to keep the context small. Note that
-`run_shell` and `write_file` are **not sandboxed** — the agent can modify your
-system; use judgment with prompts.
-
-## Computer use
-
-The `computer` tool lets the agent **see and drive your desktop** (your model
-endpoint must accept image input — the default Basalt model does):
-
-- **`screenshot`** — captures the screen; the image is sent to the model,
-  which reports the scale factor so it can map what it sees onto click
-  coordinates. Glint's own windows are excluded from captures.
-- **Mouse** — `click`, `double_click`, `right_click`, `middle_click`,
-  `mouse_move`, `drag`, `scroll` at physical screen pixels (multi-monitor:
-  the whole virtual desktop).
-- **Keyboard** — `type` (any Unicode text; newlines become Enter presses),
-  `key` (`enter`, `esc`, `f5`, … — combinations like `ctrl+a` also work),
-  `hotkey` (`ctrl+s`, `alt+tab`, `win+d`, …).
-- **Windows** — `list_windows` and `focus_window` (bring a window to the
-  front by title). `screenshot` with a `window` argument captures just that
-  window at full resolution — use it to verify what was typed up close.
-
-Typical GUI task loop: screenshot → act → screenshot again to verify.
-Injected input follows Windows rules: it cannot reach UAC prompts, the
-secure desktop or elevated (admin) windows, and Ctrl+Alt+Del can't be
-injected at all.
-
-## Web search: SearXNG provider
-
-`web_search` runs on **DuckDuckGo** by default — keyless, nothing to set up.
-It can instead run on a self-hosted [SearXNG](https://docs.searxng.org)
-instance: free, no account, no API key. Glint then queries
-`GET /search?q=…&format=json` on your instance and returns the same
-title/link/snippet results (up to 5).
-
-Setup (only if you want the SearXNG provider):
-
-1. **Run a SearXNG instance**, e.g. with Docker:
-
-   ```powershell
-   docker run -d --name searxng -p 127.0.0.1:8888:8080 searxng/searxng
-   ```
-
-2. **Enable the JSON format** — in SearXNG's `settings.yml`:
-
-   ```yaml
-   search:
-     formats: [html, json]
-   ```
-
-   then restart SearXNG. Without `json` in `formats` the JSON endpoint
-   answers HTTP 403, and Glint reports that explicitly.
-
-3. **Check it can search with your VPN on** — SearXNG reaches its search
-   engines over the same network path as everything else, so test while the
-   VPN is connected:
-
-   ```powershell
-   curl.exe "http://127.0.0.1:8888/search?q=test&format=json"
-   ```
-
-   The reply should be JSON with a non-empty `results` array.
-
-4. **Select the provider** — environment variables (no keys anywhere):
-
-   | Variable                | Meaning                                              |
-   |-------------------------|------------------------------------------------------|
-   | `GLINT_SEARCH_PROVIDER` | `searxng` → default provider (default: duckduckgo)   |
-   | `GLINT_SEARXNG_URL`     | Instance base URL (default `http://127.0.0.1:8888`)  |
-
-   The agent can also pick the provider per call with the `provider`
-   argument (`duckduckgo` or `searxng`). If the selected provider is down,
-   slow, or misconfigured, `web_search` fails with a clear error instead of
-   silently switching providers.
-
-## Build & run
-
-Requires the .NET 10 SDK.
+From the repository root, build and launch the tray app:
 
 ```powershell
-cd Glint
 dotnet build -c Release
-dotnet run -c Release        # or run bin\Release\net10.0-windows10.0.26100.0\Glint.exe
+Start-Process .\bin\Release\net10.0-windows10.0.26100.0\Glint.exe
 ```
 
-The app runs hidden (no tray icon, no window) until the hotkey is pressed.
-To use it after a reboot, add `Glint.exe` to your startup apps
-(Settings → Apps → Startup).
+1. Right-click Glint in the system tray and open **Settings**.
+2. In **Providers**, add **Local**, **OpenRouter**, or a **Custom** OpenAI-compatible provider. Enter the API base URL, such as `http://127.0.0.1:8080/v1`, and an API key if the provider requires one.
+3. In **Models**, add a model using the exact API model ID your provider expects. Choose **Set as default** and **Save changes**.
+4. Press **Ctrl+Shift+H**, type a prompt, and press **Enter**.
 
-## Notes
+For a loopback provider, you can add a **Launch command** in Windows Command Prompt syntax. When Glint detects that the provider is offline, it asks before running the command, then waits for a successful response from the provider's `/models` route. The tray can also start the selected provider and stop a process Glint launched.
 
-- If Ctrl+Shift+H is already taken by another app, Glint shows the warning
-  in the top card at startup and the hotkey stays unregistered.
+To start Glint automatically at sign-in, open `shell:startup` with **Win+R** and place a shortcut to the built `Glint.exe` there.
+
+## The prompt window
+
+| Shortcut or action | What it does |
+| --- | --- |
+| **Ctrl+Shift+H** | Open a fresh prompt from anywhere. |
+| **Enter** / **Shift+Enter** | Send the prompt or insert a line break. Both composers grow as you type. |
+| **Ctrl+Tab** | Cycle through configured models and save the selection for future sessions and CLI runs. The current conversation uses it on the next request. |
+| **Click the card** | Expand the conversation, including while a reply is streaming. |
+| **Drag / double-click the header** | Move the expanded window or dock it at the top. An active request continues while docked. |
+| **Ctrl+N** | Start a new conversation in the same window. |
+| **Esc** | Stop the active request or close an idle session. |
+
+Prefix a prompt with `!`, `!!`, or `!!!` to request medium, high, or max reasoning effort. The default is low. Type `$` first to run a PowerShell command directly and include its output in the conversation.
+
+## Command line
+
+The solution also builds `Glint.Cli.exe`, a console executable with the same model settings and agent tools. Answers go to stdout and progress goes to stderr.
+
+```powershell
+$glint = '.\Glint.Cli\bin\Release\net10.0-windows10.0.26100.0\Glint.Cli.exe'
+& $glint --quiet --workdir . "Summarize this repository"
+"Suggest a test plan for these changes" | & $glint --stream -
+& $glint --help
+```
+
+Use `--effort low|medium|high|max` to set reasoning effort, `--max-rounds N` to bound tool rounds, and `--debug` or `--log <path>` to record a session. **Ctrl+C** cancels a run. Exit codes are `0` for success, `1` for a run error, `2` for a usage error, and `130` for cancellation.
+
+### Environment configuration
+
+**Use automatic** in **Settings → Models** selects the OpenCode model and provider when available, with a fallback base URL of `http://127.0.0.1:8080/v1`.
+
+| Variable | Purpose |
+| --- | --- |
+| `GLINT_BASE_URL` | Override the automatic API base URL. |
+| `GLINT_MODEL` | Override the automatic API model ID. |
+| `GLINT_API_KEY` | Supply a bearer token in automatic mode. |
+| `GLINT_WORKDIR` | Set a default working directory. `--workdir` takes precedence. |
+| `GLINT_DEBUG` / `GLINT_LOG` | Enable debug logs or choose the log path. |
+| `GLINT_SEARCH_PROVIDER` / `GLINT_SEARXNG_URL` | Select `duckduckgo` or `searxng` for web search. For SearXNG, use an instance with JSON search enabled. |
+
+## Tools and data
+
+- **Files and shell.** Glint can list, search, read, and edit files, open paths, and run PowerShell. These tools run with your Windows account's permissions. The working directory is the starting location for relative paths.
+- **Web.** Glint can fetch URLs and search with DuckDuckGo or a self-hosted SearXNG instance.
+- **Desktop.** Glint can capture screenshots, click, type, and switch windows. A blue frame indicates desktop control in the tray app. Press **Esc** to interrupt it. Windows limits injected input on elevated windows and the secure desktop.
+- **Model requests.** The selected endpoint receives the conversation and relevant tool results, which may include file contents, shell output, or screenshots. Choose a provider appropriate for that data.
+- **Persistence.** Conversation history stays in memory. Settings live in `%APPDATA%\Glint\settings.json`, with API keys encrypted for the current Windows user. Explicit memory notes go to `%APPDATA%\Glint\memory.md`. Opt-in debug logs can contain prompts, model output, and tool arguments and results. The default log directory is `%TEMP%\Glint`.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [Glint.slnx](Glint.slnx) | Solution for the Windows tray app and CLI. |
+| [Windows/](Windows/) | Avalonia views, session window, and Markdown renderer. |
+| [Services/](Services/) | Model client, agent loop, tooling, settings, and logging. |
+| [Glint.Cli/](Glint.Cli/) | Console entry point. |
+| [AGENTS.md](AGENTS.md) | Architecture notes and development workflow. |

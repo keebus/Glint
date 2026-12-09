@@ -1,53 +1,90 @@
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 
 namespace Glint.Windows;
 
 /// <summary>
-/// The "!" high-effort marker for a prompt box. A leading "!" (typed or
-/// pasted) is eaten from the text and toggles the marker instead; the little
-/// icon beside the box shows the state — red while high effort is on. On
-/// submit, <see cref="Mark"/> re-attaches the marker so the runner receives
-/// the same prompt it always has.
+/// Moves leading mode markers out of the text box and onto the prompt icon.
 /// </summary>
 internal sealed class EffortMarker
 {
-    private static readonly IBrush OffBrush = Brush.Parse("#7AA2F7"); // the icon's normal blue
-    private static readonly IBrush OnBrush = Brush.Parse("#F7768E");  // Tokyo Night red
+    // One brush per effort level, parallel to PromptEffort.Levels:
+    // low (default) → medium → high → max.
+    private static readonly IReadOnlyList<IBrush> LevelBrushes = new IBrush[]
+    {
+        Brush.Parse("#6E7488"), // gray   — low
+        Brush.Parse("#7AA2F7"), // blue   — medium  (!)
+        Brush.Parse("#E0AF68"), // yellow — high    (!!)
+        Brush.Parse("#F7768E"), // red    — max     (!!!)
+    };
 
     private readonly TextBox _input;
     private readonly TextBlock _icon;
-    private bool _highEffort;
+    private readonly string? _promptWatermark;
+    private int _level; // index into LevelBrushes — 0 = low (default)
+    private bool _commandMode;
 
     public EffortMarker(TextBox input, TextBlock icon)
     {
         _input = input;
         _icon = icon;
-        _input.TextChanged += OnTextChanged;
+        _promptWatermark = input.Watermark;
+        _input.TextChanged += (_, _) => ConsumeMarker();
+        _input.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
     }
 
-    /// <summary>Prepends the marker back so the submitted prompt carries it.</summary>
-    public string Mark(string text) => _highEffort ? "!" + text : text;
+    public string? GetSubmission()
+    {
+        ConsumeMarker();
+        var text = _input.Text;
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return _commandMode ? "$" + text : new string('!', _level) + text.Trim();
+    }
 
     /// <summary>Clears the marker state (fresh prompt).</summary>
     public void Reset()
     {
-        if (!_highEffort) return;
-        _highEffort = false;
-        _icon.Foreground = OffBrush;
+        if (!_commandMode && _level == 0) return;
+        _commandMode = false;
+        _level = 0;
+        _input.Classes.Remove("command");
+        _icon.Text = "❯";
+        _icon.Foreground = LevelBrushes[0];
+        _input.Watermark = _promptWatermark;
     }
 
-    private void OnTextChanged(object? sender, TextChangedEventArgs e)
+    private void OnKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (!_commandMode || _input.IsReadOnly || e.Key != Key.Back ||
+            !string.IsNullOrEmpty(_input.Text)) return;
+        Reset();
+        e.Handled = true;
+    }
+
+    private void ConsumeMarker()
     {
         var text = _input.Text;
-        if (string.IsNullOrEmpty(text) || text[0] != '!') return;
+        if (_commandMode || string.IsNullOrEmpty(text)) return;
 
-        // A leading "!" is the marker, never content: eat it and toggle.
-        _highEffort = !_highEffort;
-        _icon.Foreground = _highEffort ? OnBrush : OffBrush;
+        int consumed = 0;
+        while (consumed < text.Length && text[consumed] == '!') consumed++;
+        _commandMode = consumed < text.Length && text[consumed] == '$';
+        if (consumed == 0 && !_commandMode) return;
 
-        var caret = Math.Max(0, _input.CaretIndex - 1);
-        _input.Text = text[1..];
+        _level = _commandMode ? 0 : Math.Min(_level + consumed, LevelBrushes.Count - 1);
+        if (_commandMode)
+        {
+            consumed++;
+            _input.Classes.Add("command");
+            _icon.Text = "$";
+            _input.Watermark = "Enter a PowerShell command…";
+        }
+        _icon.Foreground = LevelBrushes[_level];
+
+        var caret = Math.Max(0, _input.CaretIndex - consumed);
+        _input.Text = text[consumed..];
         _input.CaretIndex = caret;
     }
 }

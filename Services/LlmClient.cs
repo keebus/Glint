@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -12,12 +14,36 @@ public sealed class AgentException : Exception
 
 public sealed record ToolCall(string Id, string Name, string Arguments);
 
-public sealed record AssistantTurn(string Content, IReadOnlyList<ToolCall> ToolCalls);
+/// <summary>
+/// Real generation stats of one model turn: the server-reported completion
+/// token count (usage chunk of the stream) and the measured wall time of the
+/// request. Null when the endpoint doesn't report usage.
+/// </summary>
+public sealed record TurnStats(int CompletionTokens, TimeSpan Elapsed)
+{
+    /// <summary>Generated tokens per second of wall time.</summary>
+    public double TokensPerSecond =>
+        Elapsed.TotalSeconds > 0 ? CompletionTokens / Elapsed.TotalSeconds : 0;
+}
+
+/// <summary>
+/// One model turn. <see cref="Reasoning"/> carries the full thinking-block
+/// text of the turn (empty when the endpoint sends none) — the GUI drops it,
+/// debug mode logs it. <see cref="Stats"/> carries the turn's real generation
+/// measurement (null when the endpoint doesn't report usage).
+/// </summary>
+public sealed record AssistantTurn(string Content, IReadOnlyList<ToolCall> ToolCalls,
+    string Reasoning = "", TurnStats? Stats = null);
 
 /// <summary>An image sent to the model as a multimodal content part.</summary>
 public sealed record ImageAttachment(byte[] Data, string MimeType)
 {
-    public string DataUrl => $"data:{MimeType};base64,{Convert.ToBase64String(Data)}";
+    // The session history is re-serialized on every request round, and every
+    // screenshot rides in all later rounds — encode the data URL once.
+    private string? _dataUrl;
+
+    public string DataUrl =>
+        _dataUrl ??= $"data:{MimeType};base64,{Convert.ToBase64String(Data)}";
 }
 
 /// <summary>A chat message in the agent's conversation.</summary>
@@ -110,19 +136,47 @@ public sealed class LlmClient
             _http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"Bearer {ep.ApiKey}");
     }
 
+    /// <summary>Reads context metadata when the endpoint exposes it.</summary>
+    public async Task<int?> GetContextWindowAsync(CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            var url = $"{_ep.BaseUrl}/models/{Uri.EscapeDataString(_ep.Model)}";
+            using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode) return null;
+
+            var metadata = await response.Content.ReadFromJsonAsync<ModelMetadata>(timeout.Token);
+            return metadata is { Context.Tokens: > 0 } && metadata.Id == _ep.Model
+                ? metadata.Context.Tokens : null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+        catch (HttpRequestException) { return null; }
+        catch (JsonException) { return null; }
+        catch (IOException) { return null; }
+    }
+
+    private sealed record ModelMetadata(string? Id,
+        [property: JsonPropertyName("meta")] ModelContext? Context);
+    private sealed record ModelContext([property: JsonPropertyName("n_ctx")] int? Tokens);
+
     public async Task<AssistantTurn> ChatAsync(
         List<ChatMessage> messages,
         IReadOnlyList<ToolSpec> tools,
         Action<string>? onDelta,
         Action<string>? onReasoning,
         CancellationToken ct,
-        string reasoningEffort = "medium")
+        string reasoningEffort = "low")
     {
+        var sw = Stopwatch.StartNew(); // real wall time of the whole request
+
         var payload = new ChatRequest
         {
             Model = _ep.Model,
             ReasoningEffort = reasoningEffort,
             Stream = true,
+            StreamOptions = new StreamOptionsDto(), // final usage chunk: real token counts
             ToolChoice = tools.Count > 0 ? "auto" : null,
             Tools = tools.Count > 0 ? tools.Select(t => t.ToDto()).ToList() : null,
             Messages = messages.Select(m => m.ToDto()).ToList(),
@@ -147,7 +201,9 @@ public sealed class LlmClient
         using var reader = new StreamReader(stream);
 
         var content = new StringBuilder();
+        var reasoning = new StringBuilder();
         var calls = new SortedDictionary<int, ToolCallBuilder>();
+        int? completionTokens = null;
 
         string? line;
         while ((line = await reader.ReadLineAsync(ct)) != null)
@@ -163,6 +219,17 @@ public sealed class LlmClient
 
             using (doc)
             {
+                // The usage chunk (stream_options.include_usage) arrives at the
+                // end with empty choices — read it before the choices guard.
+                if (completionTokens is null &&
+                    doc.RootElement.TryGetProperty("usage", out var usage) &&
+                    usage.ValueKind == JsonValueKind.Object &&
+                    usage.TryGetProperty("completion_tokens", out var ctok) &&
+                    ctok.ValueKind == JsonValueKind.Number)
+                {
+                    completionTokens = ctok.GetInt32();
+                }
+
                 if (!doc.RootElement.TryGetProperty("choices", out var choices) ||
                     choices.ValueKind != JsonValueKind.Array ||
                     choices.GetArrayLength() == 0)
@@ -177,10 +244,14 @@ public sealed class LlmClient
                     onDelta?.Invoke(text);
                 }
 
-                if (TryString(delta, "reasoning_content", out var reasoning) ||
-                    TryString(delta, "reasoning", out reasoning))
+                if (TryString(delta, "reasoning_content", out var rd) ||
+                    TryString(delta, "reasoning", out rd))
                 {
-                    if (!string.IsNullOrEmpty(reasoning)) onReasoning?.Invoke(reasoning);
+                    if (!string.IsNullOrEmpty(rd))
+                    {
+                        reasoning.Append(rd);
+                        onReasoning?.Invoke(rd);
+                    }
                 }
 
                 if (delta.TryGetProperty("tool_calls", out var toolCalls) &&
@@ -221,7 +292,12 @@ public sealed class LlmClient
             .Select(b => new ToolCall(b.Id, b.Name, b.Arguments.ToString()))
             .ToList();
 
-        return new AssistantTurn(content.ToString(), result);
+        sw.Stop();
+        TurnStats? stats = completionTokens is int n && n > 0
+            ? new TurnStats(n, sw.Elapsed)
+            : null;
+
+        return new AssistantTurn(content.ToString(), result, reasoning.ToString(), stats);
     }
 
     private static bool TryString(JsonElement obj, string property, out string? value)
@@ -250,11 +326,19 @@ public sealed class LlmClient
 sealed class ChatRequest
 {
     [JsonPropertyName("model")] public string Model { get; init; } = "";
-    [JsonPropertyName("reasoning_effort")] public string ReasoningEffort { get; init; } = "medium"; // set per-request
+    [JsonPropertyName("reasoning_effort")] public string ReasoningEffort { get; init; } = "low"; // set per-request
     [JsonPropertyName("messages")] public List<ChatMessageDto> Messages { get; init; } = new();
     [JsonPropertyName("tools")] public List<ToolSpecDto>? Tools { get; init; }
     [JsonPropertyName("tool_choice")] public string? ToolChoice { get; init; }
     [JsonPropertyName("stream")] public bool Stream { get; init; } = true;
+
+    /// <summary>Asks the endpoint for the final usage chunk (real token counts).</summary>
+    [JsonPropertyName("stream_options")] public StreamOptionsDto? StreamOptions { get; init; }
+}
+
+sealed class StreamOptionsDto
+{
+    [JsonPropertyName("include_usage")] public bool IncludeUsage { get; init; } = true;
 }
 
 sealed class ChatMessageDto

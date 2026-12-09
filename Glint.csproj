@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- WinExe: the resident agent is a pure GUI app — no console window, no
+         terminal blocking. Headless runs live in Glint.Cli.exe (console
+         subsystem), which references this project. -->
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <RootNamespace>Glint</RootNamespace>
@@ -12,9 +15,17 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AvaloniaResource Include="Assets/Glint.ico" />
     <PackageReference Include="Avalonia" Version="11.3.23" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+  </ItemGroup>
+
+  <!-- The CLI lives in a separate console-subsystem project (Glint.Cli) that
+       references this one; keep its sources out of this project's default
+       compile globs. -->
+  <ItemGroup>
+    <Compile Remove="Glint.Cli/**" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,209 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Glint.Windows.SettingsWindow"
+        x:CompileBindings="False"
+        Title="Glint Settings" Icon="avares://Glint/Assets/Glint.ico"
+        Width="800" Height="685" MinWidth="610" MinHeight="460"
+        WindowStartupLocation="CenterScreen" Background="#111923">
+  <Window.Styles>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="Foreground" Value="#A5B6C7"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style Selector="TextBlock.field">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,6,0,0"/>
+    </Style>
+    <Style Selector="Border.group">
+      <Setter Property="Background" Value="#192531"/>
+      <Setter Property="BorderBrush" Value="#293B4B"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Padding" Value="14"/>
+    </Style>
+    <Style Selector="Border.field">
+      <Setter Property="Background" Value="#111B25"/>
+      <Setter Property="CornerRadius" Value="5"/>
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="Padding" Value="10,7"/>
+    </Style>
+  </Window.Styles>
+
+  <Grid ColumnDefinitions="186,*" Background="#111923">
+    <Border Background="#1B2837" BorderBrush="#2D4052" BorderThickness="0,0,1,0">
+      <StackPanel Margin="14,24" Spacing="16">
+        <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold" Margin="9,0"/>
+        <ListBox x:Name="Navigation" SelectedIndex="0" Background="Transparent"
+                 SelectionChanged="OnPanelChanged" AutomationProperties.Name="Settings panels">
+          <ListBoxItem>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Width="26" Height="26" CornerRadius="7" Background="#216380">
+                <PathIcon Width="15" Height="15" Foreground="White"
+                          Data="M3,4 H21 V10 H3 Z M3,14 H21 V20 H3 Z M6,6 H8 V8 H6 Z M6,16 H8 V18 H6 Z"/>
+              </Border>
+              <TextBlock Text="Providers" VerticalAlignment="Center"/>
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Width="26" Height="26" CornerRadius="7" Background="#43569F">
+                <PathIcon Width="16" Height="16" Foreground="White"
+                          Data="M12,1 L15,9 L23,12 L15,15 L12,23 L9,15 L1,12 L9,9 Z"/>
+              </Border>
+              <TextBlock Text="Models" VerticalAlignment="Center"/>
+            </StackPanel>
+          </ListBoxItem>
+        </ListBox>
+      </StackPanel>
+    </Border>
+
+    <Grid Grid.Column="1" RowDefinitions="*,Auto">
+      <ScrollViewer x:Name="PanelScroll" HorizontalScrollBarVisibility="Disabled">
+        <Grid Margin="24,20,24,12">
+          <StackPanel x:Name="ProvidersPanel" Spacing="12">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Providers" FontSize="25" FontWeight="SemiBold"/>
+              <TextBlock Classes="muted" Text="Configure local or hosted OpenAI-compatible endpoints."/>
+            </StackPanel>
+            <Border Classes="group">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="Configured providers" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <Button Grid.Column="1" Content="Add provider">
+                    <Button.Flyout>
+                      <MenuFlyout>
+                        <MenuItem Header="Local" Click="OnAddLocal"/>
+                        <MenuItem Header="OpenRouter" Click="OnAddOpenRouter"/>
+                        <MenuItem Header="Custom" Click="OnAddCustom"/>
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
+                </Grid>
+                <TextBlock x:Name="NoProviders" Classes="muted" Text="No providers configured."/>
+                <ListBox x:Name="ProviderList" Background="Transparent" MaxHeight="113"
+                         AutoScrollToSelectedItem="True"
+                         SelectionChanged="OnProviderSelected" AutomationProperties.Name="Configured providers">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding BaseUrl}" Foreground="#A5B6C7" TextTrimming="CharacterEllipsis"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </StackPanel>
+            </Border>
+            <Border x:Name="ProviderEditor" Classes="group" IsVisible="False">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="field" Text="Provider name"/>
+                <Border Classes="field">
+                  <TextBox x:Name="ProviderNameBox" Text="{Binding Name, Mode=TwoWay}" AutomationProperties.Name="Provider name"/>
+                </Border>
+                <TextBlock Classes="field" Text="API base URL"/>
+                <Border Classes="field">
+                  <TextBox Text="{Binding BaseUrl, Mode=TwoWay}" Watermark="https://example.com/v1"
+                           AutomationProperties.Name="API base URL"/>
+                </Border>
+                <StackPanel Spacing="6" IsVisible="{Binding IsLocal}">
+                  <TextBlock Classes="field" Text="Launch command (optional)"/>
+                  <Border Classes="field">
+                    <TextBox Text="{Binding LaunchCommand, Mode=TwoWay}"
+                             Watermark="Enter a Command Prompt command"
+                             AutomationProperties.Name="Launch command"/>
+                  </Border>
+                  <TextBlock Classes="muted" Text="Glint asks before running this command if the local API is offline."/>
+                </StackPanel>
+                <TextBlock Classes="field" Text="API key (optional)"/>
+                <Border Classes="field">
+                  <TextBox Text="{Binding NewKey, Mode=TwoWay}" PasswordChar="●" Watermark="{Binding KeyHint}"
+                           AutomationProperties.Name="API key"/>
+                </Border>
+                <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                  <Button Content="Clear key" Click="OnClearKey"/>
+                  <Button Grid.Column="1" Content="Remove provider" Click="OnRemoveProvider"/>
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="ModelsPanel" Spacing="12" IsVisible="False">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Models" FontSize="25" FontWeight="SemiBold"/>
+              <TextBlock Classes="muted" Text="Add model IDs for your providers and choose the default for new sessions."/>
+            </StackPanel>
+            <Border Classes="group">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <StackPanel Spacing="3">
+                  <TextBlock Text="Default model" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="DefaultModelLabel" Classes="muted"/>
+                </StackPanel>
+                <Button x:Name="UseFallbackButton" Grid.Column="1" Content="Use automatic" Click="OnUseFallback"
+                        AutomationProperties.Name="Use OpenCode and environment settings"/>
+              </Grid>
+            </Border>
+            <Border Classes="group">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="Configured models" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <Button x:Name="AddModelButton" Grid.Column="1" Content="Add model" Click="OnAddModel"/>
+                </Grid>
+                <TextBlock x:Name="NoModels" Classes="muted"/>
+                <ListBox x:Name="ModelList" Background="Transparent" MaxHeight="108"
+                         AutoScrollToSelectedItem="True"
+                         SelectionChanged="OnModelSelected" AutomationProperties.Name="Configured models">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding Provider.Name}" Foreground="#A5B6C7" TextTrimming="CharacterEllipsis"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </StackPanel>
+            </Border>
+            <Border x:Name="ModelEditor" Classes="group" IsVisible="False">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="field" Text="Model name"/>
+                <Border Classes="field">
+                  <TextBox x:Name="ModelNameBox" Text="{Binding Name, Mode=TwoWay}" AutomationProperties.Name="Model name"/>
+                </Border>
+                <TextBlock Classes="field" Text="Provider"/>
+                <ComboBox x:Name="ModelProviderBox" SelectedItem="{Binding Provider, Mode=TwoWay}"
+                          AutomationProperties.Name="Model provider" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding Name}"/>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <TextBlock Classes="field" Text="API model ID"/>
+                <Border Classes="field">
+                  <TextBox Text="{Binding ModelId, Mode=TwoWay}" Watermark="Enter the ID your provider expects"
+                           AutomationProperties.Name="API model ID"/>
+                </Border>
+                <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                  <Button x:Name="SetDefaultButton" Content="Set as default" Click="OnSetDefault"/>
+                  <Button Grid.Column="1" Content="Remove model" Click="OnRemoveModel"/>
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </ScrollViewer>
+      <Border Grid.Row="1" BorderBrush="#2D4052" BorderThickness="0,1,0,0"
+              Background="#151F2B" Padding="20,12">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <TextBlock x:Name="Status" Foreground="#F6BEA4" TextWrapping="Wrap" Margin="0,0,8,0"
+                     VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+          <Button Grid.Column="1" Content="Cancel" Click="OnCancel" IsCancel="True"/>
+          <Button x:Name="SaveButton" Grid.Column="2" Content="Save changes" Classes="accent"
+                  Click="OnSave"/>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>

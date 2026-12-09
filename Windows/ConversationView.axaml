@@ -1,0 +1,47 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Glint.Windows.ConversationView">
+  <Grid RowDefinitions="Auto,*">
+    <Grid x:Name="Header" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10"
+          Margin="18,12,12,12" Background="Transparent">
+      <Border Classes="signalTile" Width="32" Height="32">
+        <TextBlock Text="✦" FontSize="17.5" Foreground="#92EEFA"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <TextBlock x:Name="Subtitle" Grid.Column="1" FontSize="17.5" FontWeight="SemiBold"
+                 Foreground="#ECF6FC" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="ModelNotice" Grid.Column="1" FontSize="16" FontWeight="SemiBold"
+                 Foreground="#A1EAF1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                 IsVisible="False" AutomationProperties.LiveSetting="Polite"/>
+      <Button x:Name="CopyButton" Grid.Column="2" Classes="action" Content="Copy" Click="OnCopyClick"/>
+      <Button Grid.Column="3" Classes="action" Content="✕" Click="OnCloseClick"
+              AutomationProperties.Name="Close Glint"/>
+    </Grid>
+
+    <ScrollViewer x:Name="TranscriptScroll" Grid.Row="1"
+                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+        <StackPanel x:Name="TranscriptBody" Margin="20,16,20,10"/>
+        <Border Height="{Binding #ComposerHost.Bounds.Height}"/>
+      </StackPanel>
+    </ScrollViewer>
+
+    <Border x:Name="ComposerHost" Grid.Row="1" VerticalAlignment="Bottom" Padding="16,6,16,14">
+      <Border x:Name="Composer" CornerRadius="12" Background="#101E2A" Opacity="0" IsHitTestVisible="False">
+        <Border.Transitions>
+          <Transitions>
+            <DoubleTransition Property="Opacity" Duration="0:0:0.16"/>
+          </Transitions>
+        </Border.Transitions>
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="12,7">
+          <TextBlock x:Name="EffortIcon" Text="❯" FontSize="17.5" FontWeight="SemiBold"
+                     Foreground="#98ADBF" VerticalAlignment="Center"/>
+          <TextBox x:Name="Prompt" Grid.Column="1" Classes="composer"
+                   FontSize="17.5" MaxHeight="135" AcceptsReturn="True" TextWrapping="Wrap"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="Ask a follow-up…"
+                   AutomationProperties.Name="Follow-up prompt"/>
+        </Grid>
+      </Border>
+    </Border>
+  </Grid>
+</UserControl>

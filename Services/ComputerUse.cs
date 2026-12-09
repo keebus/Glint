@@ -55,8 +55,8 @@ internal static class ComputerUse
     public sealed record WindowShot(Screenshot Image, int OriginX, int OriginY);
 
     /// <summary>
-    /// Captures a single window at full resolution (downscaled only if it is
-    /// itself huge) — the close-up view for verifying what was typed/clicked.
+    /// Captures the visible desktop within the window bounds, downscaling to
+    /// the specified maximum dimension if needed. Overlapping windows are visible.
     /// Throws when no visible window matches or the window is minimized.
     /// </summary>
     public static WindowShot CaptureWindow(string titleSubstring, int maxDimension)
@@ -890,16 +890,5 @@ internal static class ComputerUse
             Thread.Sleep(20);
         }
         return false;
-    }
-
-    /// <summary>Screen rectangle of the frontmost visible window with a matching title.</summary>
-    public static bool TryGetWindowRect(string titleSubstring, out (int X, int Y, int Width, int Height) rect)
-    {
-        rect = default;
-        var (hwnd, _) = FindWindowByTitle(titleSubstring);
-        if (hwnd == IntPtr.Zero) return false;
-        if (!GetWindowRect(hwnd, out var r)) return false;
-        rect = (r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
-        return true;
     }
 }

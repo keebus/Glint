@@ -5,77 +5,67 @@ using System.Text.RegularExpressions;
 namespace Glint.Services;
 
 /// <summary>Resolved LLM endpoint (OpenAI-compatible).</summary>
-public sealed record EndpointInfo(string BaseUrl, string? ApiKey, string Model);
+public sealed record EndpointInfo(string BaseUrl, string? ApiKey, string Model)
+{
+    internal ProviderLaunch? Launch { get; init; }
+    internal Guid? ConfiguredModelId { get; init; }
+}
 
 /// <summary>
 /// Resolves the default endpoint from OpenCode's configuration:
-/// %USERPROFILE%\.config\opencode\opencode.json(c) (provider "basalt",
-/// model "qwen4-35b-a3b") plus %USERPROFILE%\.local\share\opencode\auth.json.
-/// Environment variables GLINT_BASE_URL / GLINT_API_KEY / GLINT_MODEL
-/// override everything.
+/// %USERPROFILE%\.config\opencode\opencode.json(c) and the configured provider's auth.
+/// GLINT_BASE_URL, GLINT_API_KEY and GLINT_MODEL can supply an automatic endpoint.
 /// </summary>
 public static partial class OpenCodeEndpoint
 {
-    public const string ProviderId = "basalt";
-    public const string ModelId = "qwen4-35b-a3b";
     public const string FallbackBaseUrl = "http://127.0.0.1:8080/v1";
 
     public static EndpointInfo Resolve()
     {
         string? baseUrl = null;
         string? apiKey = null;
-        var model = Environment.GetEnvironmentVariable("GLINT_MODEL") ?? ModelId;
+        var envModel = Environment.GetEnvironmentVariable("GLINT_MODEL");
+        var envUrl = Environment.GetEnvironmentVariable("GLINT_BASE_URL");
+        var envKey = Environment.GetEnvironmentVariable("GLINT_API_KEY");
+        string? configuredModel = null;
 
-        foreach (var path in ConfigCandidates())
+        foreach (var path in ConfigCandidates().Take(2))
         {
-            if (baseUrl != null) break;
-            var root = TryParseJsonc(path);
-            if (root is null) continue;
+            if (TryParseJsonc(path) is not { ValueKind: JsonValueKind.Object } root) continue;
+            var selection = ReadString(root, "model")?.Split('/', 2);
+            if (selection is not [var providerId, var modelId]) continue;
+            configuredModel ??= modelId;
+            if (!root.TryGetProperty("provider", out var providers) || providers.ValueKind != JsonValueKind.Object ||
+                !providers.TryGetProperty(providerId, out var provider) || provider.ValueKind != JsonValueKind.Object)
+                continue;
 
-            if (root.Value.TryGetProperty("provider", out var providers) &&
-                providers.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var p in providers.EnumerateObject())
-                {
-                    var matchesModel = p.Value.ValueKind == JsonValueKind.Object &&
-                        p.Value.TryGetProperty("models", out var models) &&
-                        models.ValueKind == JsonValueKind.Object &&
-                        models.TryGetProperty(ModelId, out _);
+            var options = provider.TryGetProperty("options", out var opts) && opts.ValueKind == JsonValueKind.Object
+                ? opts : provider;
+            baseUrl = ExpandEnv(ReadString(options, "baseURL"));
+            if (string.IsNullOrWhiteSpace(baseUrl)) continue;
+            if (provider.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Object &&
+                models.TryGetProperty(modelId, out var entry) && entry.ValueKind == JsonValueKind.Object)
+                configuredModel = ReadString(entry, "id") ?? modelId;
+            else configuredModel = modelId;
 
-                    if (!p.Name.Equals(ProviderId, StringComparison.OrdinalIgnoreCase) && !matchesModel)
-                        continue;
-
-                    if (p.Value.ValueKind != JsonValueKind.Object) continue;
-
-                    var options = p.Value;
-                    if (p.Value.TryGetProperty("options", out var opts) &&
-                        opts.ValueKind == JsonValueKind.Object)
-                        options = opts;
-
-                    if (options.TryGetProperty("baseURL", out var bu) && bu.ValueKind == JsonValueKind.String)
-                        baseUrl = ExpandEnv(bu.GetString());
-                    if (options.TryGetProperty("apiKey", out var ak) && ak.ValueKind == JsonValueKind.String)
-                        apiKey ??= ExpandEnv(ak.GetString());
-
-                    break;
-                }
-            }
+            // Credentials only follow the configured endpoint or an explicit key override.
+            if (string.IsNullOrWhiteSpace(envUrl) || envUrl.TrimEnd('/') == baseUrl.TrimEnd('/'))
+                apiKey = ExpandEnv(ReadString(options, "apiKey")) ?? TryReadAuthKey(providerId);
+            break;
         }
 
-        if (apiKey == null)
-            apiKey = TryReadAuthKey();
-
-        // Environment overrides win over everything.
-        var envUrl = Environment.GetEnvironmentVariable("GLINT_BASE_URL");
         if (!string.IsNullOrWhiteSpace(envUrl)) baseUrl = envUrl;
-        var envKey = Environment.GetEnvironmentVariable("GLINT_API_KEY");
         if (!string.IsNullOrWhiteSpace(envKey)) apiKey = envKey;
 
-        baseUrl ??= FallbackBaseUrl;
+        if (string.IsNullOrWhiteSpace(baseUrl)) baseUrl = FallbackBaseUrl;
         return new EndpointInfo(baseUrl.TrimEnd('/'),
             string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
-            model);
+            string.IsNullOrWhiteSpace(envModel) ? configuredModel ?? "default" : envModel);
     }
+
+    private static string? ReadString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
 
     private static IEnumerable<string> ConfigCandidates()
     {
@@ -95,7 +85,7 @@ public static partial class OpenCodeEndpoint
         yield return Path.Combine(dataDir, "opencode", "auth.json");
     }
 
-    private static string? TryReadAuthKey()
+    private static string? TryReadAuthKey(string providerId)
     {
         foreach (var path in ConfigCandidates().Skip(2))
         {
@@ -103,7 +93,7 @@ public static partial class OpenCodeEndpoint
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(path));
                 if (doc.RootElement.ValueKind != JsonValueKind.Object) continue;
-                if (!doc.RootElement.TryGetProperty(ProviderId, out var entry)) continue;
+                if (!doc.RootElement.TryGetProperty(providerId, out var entry)) continue;
                 if (entry.ValueKind != JsonValueKind.Object) continue;
                 if (entry.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String)
                     return ExpandEnv(key.GetString());
@@ -171,18 +161,26 @@ public static partial class OpenCodeEndpoint
                 while (i + 1 < text.Length && !(text[i] == '*' && text[i + 1] == '/')) i++;
                 i++; // skip the '/'
             }
+            else if (c == ',')
+            {
+                // Trailing comma: drop it when the next non-whitespace character
+                // closes an object/array. Done here — string-aware — because a
+                // whole-text regex would also corrupt string values containing
+                // ",}" or ",]".
+                int j = i + 1;
+                while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
+                if (j < text.Length && (text[j] == '}' || text[j] == ']'))
+                    continue; // skip the comma
+                sb.Append(c);
+            }
             else
             {
                 sb.Append(c);
             }
         }
 
-        // Remove trailing commas before } or ].
-        return TrailingCommaRegex().Replace(sb.ToString(), "$1");
+        return sb.ToString();
     }
-
-    [GeneratedRegex(",(\\s*[}\\]])")]
-    private static partial Regex TrailingCommaRegex();
 
     /// <summary>Expands {env:VAR} and ${VAR} references.</summary>
     private static string? ExpandEnv(string? value)

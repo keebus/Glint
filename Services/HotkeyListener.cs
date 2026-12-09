@@ -17,6 +17,7 @@ public sealed class HotkeyListener : IDisposable
 
     private readonly ManualResetEventSlim _registered = new(false);
     private Thread? _thread;
+    private volatile int _threadId; // listener thread id (set by Run); 0 until started
     private IntPtr _hwnd;
     private volatile bool _stopped;
     private bool _computerUseArmed; // accessed only via Volatile.Read/Write below
@@ -58,6 +59,7 @@ public sealed class HotkeyListener : IDisposable
 
     private void Run()
     {
+        _threadId = (int)NativeMethods.GetCurrentThreadId();
         var hInstance = NativeMethods.GetModuleHandle(null);
 
         // Esc interrupt for computer use: a low-level keyboard hook. It only
@@ -105,10 +107,19 @@ public sealed class HotkeyListener : IDisposable
             }
         }
 
+        // Cleanup happens on the owning thread (unregister/destroy must run
+        // where the window lives), whether the loop ended via WM_QUIT_APP or
+        // an error — and whether or not the window was ever created.
         if (_hook != IntPtr.Zero)
         {
             NativeMethods.UnhookWindowsHookEx(_hook);
             _hook = IntPtr.Zero;
+        }
+        if (_hwnd != IntPtr.Zero)
+        {
+            NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
+            NativeMethods.DestroyWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
         }
     }
 
@@ -139,14 +150,12 @@ public sealed class HotkeyListener : IDisposable
     public void Dispose()
     {
         _stopped = true;
-        if (_hwnd != IntPtr.Zero)
-            NativeMethods.PostMessage(_hwnd, NativeMethods.WM_QUIT_APP, IntPtr.Zero, IntPtr.Zero);
+        // WM_QUIT via the thread queue: this works even when the message window
+        // could not be created (the thread still pumps messages for the
+        // keyboard hook), and the listener thread does its own unhook/destroy.
+        int tid = _threadId;
+        if (tid != 0)
+            NativeMethods.PostThreadMessage((uint)tid, NativeMethods.WM_QUIT_APP, IntPtr.Zero, IntPtr.Zero);
         try { _thread?.Join(1000); } catch { /* best effort */ }
-        if (_hwnd != IntPtr.Zero)
-        {
-            NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
-            NativeMethods.DestroyWindow(_hwnd);
-            _hwnd = IntPtr.Zero;
-        }
     }
 }

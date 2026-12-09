@@ -1,0 +1,341 @@
+using Avalonia.Threading;
+using Glint.Services;
+using Glint.Windows;
+
+namespace Glint;
+
+public partial class App
+{
+    private sealed class Session
+    {
+        private readonly App _app;
+        private readonly SessionWindow _window = new();
+        private ModelConnection _connection;
+        private readonly AgentRunner _runner;
+        private readonly string _workdir;
+        private readonly SessionLog? _debugLog;
+        private readonly Func<SessionLog, string> _getLogPath;
+        private string? _debugLogPath;
+
+        private CancellationTokenSource? _run;
+        private CancellationTokenSource? _titleRequest;
+        private string? _runPrompt;
+        private string _lastPrompt = "";
+        private string _transcript = "";
+        private readonly List<TurnStats?> _exchangeStats = new();
+        private bool _debugNoteShown;
+        private bool _resetPending;
+        private bool _titleRequested;
+        private bool _closed;
+        private bool _hasComputer;
+        private bool _restoreDockedConversation;
+        private (string Text, string Label) _summary = ("", "New conversation");
+
+        public bool IsExpanded { get; private set; }
+        public bool IsPromptOpen => _window.IsPromptOpen;
+
+        public Session(App app, ModelConnection connection, IReadOnlyList<ToolSpec> tools,
+            string workdir, SessionLog? debugLog, Func<SessionLog, string> getLogPath)
+        {
+            _app = app;
+            _connection = connection;
+            _workdir = workdir;
+            _debugLog = debugLog;
+            _getLogPath = getLogPath;
+            _runner = new AgentRunner(connection.Client, tools, workdir)
+            {
+                Log = debugLog,
+                BeforeComputerUseAsync = BeforeComputerUseAsync,
+            };
+            _runner.StatusChanged += status => PostRunUpdate(() => _window.SetStatus(status));
+            _runner.DeltaText += delta => PostRunUpdate(() => _window.AppendStream(delta));
+            _runner.StreamReset += () => PostRunUpdate(_window.ClearStream);
+
+            _window.Submitted += Submit;
+            _window.ContinueSubmitted += Submit;
+            _window.OpenRequested += Expand;
+            _window.DockRequested += Dock;
+            _window.EscapePressed += OnEscapePressed;
+            _window.NewConversationRequested += ResetConversation;
+            _window.ModelSwitchRequested += SwitchModel;
+            _window.Closed += (_, _) => OnClosed();
+            if (_debugLog is not null) AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+        }
+
+        public void ShowPrompt() => _window.ShowPrompt();
+        public void Activate() => _window.Activate();
+        public void Close() => _window.Close();
+
+        private void OnEscapePressed()
+        {
+            if (_run is null) Close();
+            else CancelRun();
+        }
+
+        public void CancelRun()
+        {
+            _run?.Cancel();
+            _window.CancelProviderStart();
+        }
+
+        private void ResetConversation()
+        {
+            _resetPending = _run is not null;
+            var titleRequest = _titleRequest;
+            _titleRequest = null;
+            titleRequest?.Cancel();
+            _titleRequested = false;
+            _runner.BeginSession();
+            _lastPrompt = "";
+            _transcript = "";
+            _exchangeStats.Clear();
+            _debugNoteShown = false;
+            _restoreDockedConversation = false;
+            _summary = ("", "New conversation");
+            IsExpanded = true;
+            _window.ResetConversation(_resetPending);
+            _run?.Cancel();
+        }
+
+        private void OnClosed()
+        {
+            _closed = true;
+            _run?.Cancel();
+            _titleRequest?.Cancel();
+            _app.OnSessionClosed(this);
+            if (_debugLog is not null)
+            {
+                AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+                FlushDebugLog();
+            }
+        }
+
+        private void Submit(string prompt)
+        {
+            if (!_closed && _run is null) _ = RunAsync(prompt, continuation: IsExpanded);
+        }
+
+        private void SwitchModel()
+        {
+            try
+            {
+                if (_app.SwitchModel(_connection.Endpoint.ConfiguredModelId, ModelSettings.FilePath) is not { } selected)
+                {
+                    _window.SetModelNotice("No models are configured");
+                    return;
+                }
+
+                _connection = selected.Connection;
+                _window.SetModelNotice($"Model · {selected.Name}");
+            }
+            catch (Exception ex) when (ModelSettings.IsReadError(ex))
+            {
+                _window.SetModelNotice($"Could not switch models. {ex.Message}");
+            }
+        }
+
+        private void Expand()
+        {
+            if (_closed || IsExpanded) return;
+            IsExpanded = true;
+            if (_restoreDockedConversation)
+            {
+                _restoreDockedConversation = false;
+                _window.RestoreConversation();
+            }
+            else
+                _window.ShowConversation(_runPrompt ?? _lastPrompt, _transcript, _exchangeStats,
+                    running: _run is not null);
+        }
+
+        private void Dock()
+        {
+            if (_closed || !IsExpanded || _resetPending) return;
+            _app.SetCompactSession(this);
+            IsExpanded = false;
+            _restoreDockedConversation = _run is null;
+            _window.DockConversation(_summary.Text, _summary.Label, running: _run is not null);
+        }
+
+        private void ReportSummary(string text, string label)
+        {
+            _summary = (text, label);
+            if (!IsExpanded) _window.ShowSummary(text, label);
+        }
+
+        private void PostRunUpdate(Action update)
+        {
+            var run = _run;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_closed && !_resetPending && run is not null && ReferenceEquals(run, _run)) update();
+            });
+        }
+
+        private async Task BeforeComputerUseAsync(CancellationToken ct)
+        {
+            if (!_hasComputer)
+            {
+                if (_app._computerGate.CurrentCount == 0) _window.SetStatus("Waiting for computer access…");
+                await _app._computerGate.WaitAsync(ct);
+                _hasComputer = true;
+            }
+            ct.ThrowIfCancellationRequested();
+            _app.ShowComputerFrame(this);
+        }
+
+        private async Task RunAsync(string prompt, bool continuation)
+        {
+            var connection = _connection;
+            var command = prompt.StartsWith('$') ? prompt[1..] : null;
+            var (runPrompt, effort) = command is null
+                ? PromptEffort.Split(prompt)
+                : ("$ " + command.Trim(), "");
+            using var run = new CancellationTokenSource();
+            _run = run;
+            _runPrompt = runPrompt;
+            if (_debugLog is not null) _debugLogPath ??= _getLogPath(_debugLog);
+
+            try
+            {
+                _window.BeginRun(runPrompt, continuation, command is null ? "Thinking…" : "Running command…");
+                if (command is null && connection.Launcher is { } provider)
+                {
+                    _window.SetStatus($"Checking {provider.Name}…");
+                    if (provider.IsStarting || !await provider.IsReachableAsync(run.Token))
+                    {
+                        run.Token.ThrowIfCancellationRequested();
+                        if (!provider.IsStarting && !await _window.ConfirmProviderStartAsync(provider.Name))
+                            throw new OperationCanceledException();
+
+                        run.Token.ThrowIfCancellationRequested();
+                        _window.SetStatus($"Waiting for {provider.Name}…");
+                        await provider.StartAndWaitAsync(run.Token);
+                    }
+                }
+
+                string final;
+                TurnStats? stats = null;
+                if (command is not null)
+                {
+                    _debugLog?.User(runPrompt);
+                    var result = await BuiltinTools.ExecuteShellAsync(command, _workdir, run.Token);
+                    final = result.Text;
+                    _debugLog?.Final(final);
+                }
+                else
+                {
+                    _debugLog?.Note($"Model for this turn: {connection.Endpoint.Model} ({connection.Endpoint.BaseUrl})");
+                    final = await _runner.RunAsync(connection.Client, runPrompt, run.Token, effort);
+                    stats = _runner.LastResponseStats;
+                }
+                if (_closed || _resetPending) return;
+
+                if (command is not null) _runner.AppendShellExchange(command, final);
+                AppendExchange(runPrompt, command is null ? final : MarkdownRenderer.LiteralBlock(final), stats);
+                if (IsExpanded)
+                    _window.UpdateTranscript(runPrompt, _transcript, _exchangeStats);
+                var excerpt = Strings.Excerpt(final, 320);
+                ReportSummary(SummaryWithLogPath(command is null ? excerpt : MarkdownRenderer.LiteralBlock(excerpt)),
+                    runPrompt.ReplaceLineEndings(" "));
+
+                if (!_titleRequested && command is null)
+                {
+                    _titleRequested = true;
+                    _ = GenerateTitleAsync(connection.Client, runPrompt, final);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (_closed || _resetPending) return;
+                if (IsExpanded) _window.ShowCancelled();
+                if (IsExpanded || run.IsCancellationRequested)
+                    ReportSummary("Run cancelled.", runPrompt.ReplaceLineEndings(" "));
+                else
+                    Close();
+            }
+            catch (Exception ex)
+            {
+                if (_closed || _resetPending) return;
+
+                AppendExchange(runPrompt, $"Glint run failed.\n\n{ex.Message}", stats: null);
+                if (IsExpanded)
+                    _window.UpdateTranscript(runPrompt, _transcript, _exchangeStats);
+                ReportSummary(SummaryWithLogPath(Strings.Excerpt(ex.Message, 260)), "Run failed");
+            }
+            finally
+            {
+                _run = null;
+                _runPrompt = null;
+                _resetPending = false;
+                if (!_closed) _window.EndRun();
+                if (_hasComputer)
+                {
+                    // Hold access until any in-flight tool has finished, even after the window closes.
+                    _app.HideComputerFrame(this);
+                    _hasComputer = false;
+                    _app._computerGate.Release();
+                }
+                FlushDebugLog();
+            }
+        }
+
+        private void AppendExchange(string prompt, string response, TurnStats? stats)
+        {
+            _lastPrompt = prompt;
+            _transcript = Transcript.AppendExchange(_transcript, prompt, response);
+            _exchangeStats.Add(stats);
+            if (_debugLogPath is not null && !_debugNoteShown)
+            {
+                _debugNoteShown = true;
+                _transcript += $"\n\n— debug log: `{_debugLogPath}`";
+            }
+        }
+
+        private async Task GenerateTitleAsync(LlmClient client, string prompt, string response)
+        {
+            using var request = new CancellationTokenSource();
+            _titleRequest = request;
+            try
+            {
+                var conversation = $"User: {prompt}\nAssistant: {Strings.Excerpt(response, 1000)}";
+                var turn = await client.ChatAsync(new List<ChatMessage>
+                {
+                    ChatMessage.Of("system",
+                        "You name conversations. Reply with ONLY a short title for the " +
+                        "conversation below: at most 6 words, no quotes, no trailing " +
+                        "punctuation, in the conversation's language."),
+                    ChatMessage.Of("user", conversation),
+                }, Array.Empty<ToolSpec>(), onDelta: null, onReasoning: null, request.Token);
+
+                if (_closed || !ReferenceEquals(_titleRequest, request)) return;
+                var title = turn.Content
+                    .Trim()
+                    .Trim('"', '\'', '`', '*', '#')
+                    .ReplaceLineEndings(" ")
+                    .Trim();
+                if (title.Length > 0) _window.SetTitle(Strings.Trunc(title, 60));
+            }
+            catch
+            {
+                // A failed title request leaves the prompt summary in the header.
+            }
+            finally
+            {
+                if (ReferenceEquals(_titleRequest, request)) _titleRequest = null;
+            }
+        }
+
+        private void OnProcessExit(object? sender, EventArgs e) => FlushDebugLog();
+
+        private void FlushDebugLog()
+        {
+            if (_debugLogPath is not { } path || _debugLog is not { HasContent: true } log) return;
+            try { log.Write(path); }
+            catch { /* Debug logging must never break the app. */ }
+        }
+
+        private string SummaryWithLogPath(string summary) =>
+            _debugLogPath is null ? summary : summary + $"\n\n*debug log: `{_debugLogPath}`*";
+    }
+}
