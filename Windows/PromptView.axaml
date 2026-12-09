@@ -7,7 +7,7 @@
                  Foreground="#98ADBF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
     </Border>
     <TextBox x:Name="Input" Grid.Column="1" Classes="composer"
-             FontSize="18.75" MaxHeight="220" AcceptsReturn="True" TextWrapping="Wrap"
+             FontSize="18.75" LineHeight="27" MaxHeight="220" AcceptsReturn="True" TextWrapping="Wrap"
              ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="Ask Glint anything…"
              AutomationProperties.Name="Prompt"/>
     <TextBlock x:Name="ModelNotice" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"

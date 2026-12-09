@@ -70,18 +70,28 @@
       </StackPanel>
     </ScrollViewer>
 
-    <Border x:Name="ComposerHost" Grid.Row="1" VerticalAlignment="Bottom" Padding="16,6,16,14">
-      <Border x:Name="Composer" CornerRadius="12" Background="#101E2A" Opacity="0" IsHitTestVisible="False">
-        <Border.Transitions>
-          <Transitions>
-            <DoubleTransition Property="Opacity" Duration="0:0:0.16"/>
-          </Transitions>
-        </Border.Transitions>
+    <Grid x:Name="ComposerHost" Grid.Row="1" VerticalAlignment="Bottom"
+          RowDefinitions="26,Auto" Opacity="0" IsHitTestVisible="False">
+      <Grid.Transitions>
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.16"/>
+        </Transitions>
+      </Grid.Transitions>
+      <Border Background="{StaticResource SessionSurfaceBrush}" IsHitTestVisible="False">
+        <Border.OpacityMask>
+          <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="Transparent"/>
+            <GradientStop Offset="1" Color="White"/>
+          </LinearGradientBrush>
+        </Border.OpacityMask>
+      </Border>
+      <Border Grid.Row="1" Background="{StaticResource SessionSurfaceBrush}" IsHitTestVisible="False"/>
+      <Border Grid.Row="1" Margin="16,6,16,14" CornerRadius="12" Background="#101E2A">
         <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" Margin="12,7">
           <TextBlock x:Name="EffortIcon" Text="❯" FontSize="17.5" FontWeight="SemiBold"
                      Foreground="#98ADBF" VerticalAlignment="Center"/>
           <TextBox x:Name="Prompt" Grid.Column="1" Classes="composer"
-                   FontSize="17.5" MaxHeight="135" AcceptsReturn="True" TextWrapping="Wrap"
+                   FontSize="17.5" LineHeight="26" MaxHeight="135" AcceptsReturn="True" TextWrapping="Wrap"
                    ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="Ask a follow-up…"
                    AutomationProperties.Name="Follow-up prompt"/>
           <Button x:Name="AttachButton" Grid.Column="2" Classes="action" Content="Attach"
@@ -93,6 +103,6 @@
           </StackPanel>
         </Grid>
       </Border>
-    </Border>
+    </Grid>
   </Grid>
 </UserControl>

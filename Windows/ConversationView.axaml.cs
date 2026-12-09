@@ -243,11 +243,11 @@ public partial class ConversationView : UserControl
 
     public void SetComposerVisible(bool visible)
     {
-        Composer.IsHitTestVisible = visible;
-        Composer.Opacity = visible ? 1 : 0;
+        ComposerHost.IsHitTestVisible = visible;
+        ComposerHost.Opacity = visible ? 1 : 0;
     }
 
-    public void DisableComposerAnimation() => Composer.Transitions = null;
+    public void DisableComposerAnimation() => ComposerHost.Transitions = null;
 
     public void FocusInput() => Prompt.Focus();
 

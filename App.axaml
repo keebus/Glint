@@ -2,6 +2,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Glint.App"
              RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <SolidColorBrush x:Key="SessionSurfaceBrush" Color="#0E171F"/>
+  </Application.Resources>
+
   <TrayIcon.Icons>
     <TrayIcons>
       <TrayIcon Icon="avares://Glint/Assets/Glint.ico" ToolTipText="Glint" IsVisible="True"
@@ -21,6 +25,10 @@
 
   <Application.Styles>
     <FluentTheme />
+
+    <Style Selector=":is(TextBlock)[TextWrapping=Wrap]">
+      <Setter Property="LineSpacing" Value="3"/>
+    </Style>
 
     <!-- The Fluent theme paints an accent-blue border on focused/pointerover
          TextBoxes via its template part; kill it everywhere. -->

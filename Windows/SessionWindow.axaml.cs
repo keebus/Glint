@@ -405,8 +405,16 @@ public partial class SessionWindow : Window
         double preferredWidth = (keepPosition || view == View.Conversation)
             ? _conversationSurfaceSize?.Width ?? SessionWidth
             : SessionWidth;
-        Width = Math.Min(preferredWidth, area.Width / scale);
-        _endHeight = GetViewHeight(view, Width, area.Height / scale);
+        double width = Math.Min(preferredWidth, area.Width / scale);
+        double availableHeight = area.Height / scale;
+        if (view == View.Summary)
+        {
+            var desiredSize = MeasurePane(SummaryPane, width, availableHeight);
+            width = Math.Min(Math.Ceiling(desiredSize.Width), width);
+        }
+
+        Width = width;
+        _endHeight = GetViewHeight(view, width, availableHeight);
         _endPosition = GetViewPosition(view, area, scale);
 
         if (keepPosition)
@@ -456,13 +464,18 @@ public partial class SessionWindow : Window
     {
         if (view == View.Conversation)
             return Math.Min(_conversationSurfaceSize?.Height ?? ConversationHeight, availableHeight);
-        var pane = _panes[view];
+        var desiredSize = MeasurePane(_panes[view], surfaceWidth, availableHeight);
+        return Math.Min(Math.Ceiling(desiredSize.Height), availableHeight);
+    }
+
+    private static Size MeasurePane(Control pane, double availableWidth, double availableHeight)
+    {
         bool wasVisible = pane.IsVisible;
         pane.IsVisible = true;
-        pane.Measure(new Size(surfaceWidth, availableHeight));
-        double desiredHeight = pane.DesiredSize.Height;
+        pane.Measure(new Size(availableWidth, availableHeight));
+        var desiredSize = pane.DesiredSize;
         pane.IsVisible = wasVisible;
-        return Math.Min(Math.Ceiling(desiredHeight), availableHeight);
+        return desiredSize;
     }
 
     private PixelPoint GetViewPosition(View view, PixelRect area, double scale)

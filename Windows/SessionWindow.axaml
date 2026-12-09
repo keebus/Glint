@@ -53,7 +53,7 @@
     </Style>
   </Window.Styles>
 
-  <Border x:Name="Surface" Background="#0E171F" ClipToBounds="True">
+  <Border x:Name="Surface" Background="{StaticResource SessionSurfaceBrush}" ClipToBounds="True">
     <Grid ClipToBounds="True">
       <Rectangle x:Name="FocusGlare" Height="10.64" VerticalAlignment="Top" Opacity="0"
                  RenderTransformOrigin="50%,0%"

@@ -23,7 +23,7 @@
             </Transitions>
           </TextBlock.Transitions>
         </TextBlock>
-        <TextBlock x:Name="StreamText" Height="37" FontSize="14.375" LineHeight="18"
+        <TextBlock x:Name="StreamText" Height="43" FontSize="14.375" LineHeight="18"
                    Foreground="#A1B4C7" TextWrapping="Wrap" MaxLines="2"
                    TextTrimming="CharacterEllipsis"/>
       </StackPanel>
