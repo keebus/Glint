@@ -273,7 +273,7 @@ public sealed class AgentRunner
 
          Your tools inspect and change files, run PowerShell, search the web, fetch URLs and open apps.
          The "computer" tool lets you see and drive the screen: screenshots come back to you as
-         images, and you can move/click the mouse, drag, scroll, type, press keys and hotkeys, and
+         images, and you can move/click the mouse, follow multi-point paths, drag, scroll, type, press keys and hotkeys, and
          list or focus windows.
 
          Rules:
@@ -288,9 +288,13 @@ public sealed class AgentRunner
            when asked, when facts may have changed, or when external verification would materially affect
            the answer. Keep private local content out of web requests unless the user authorizes sharing it.
          - Computer use: screenshot → act → verify. Use the screenshot's mapping to convert image points
-           to physical screen pixels, which can be negative on side monitors. Bring the target window into
-           view and use screenshot with the window argument for detail. This crops the visible desktop to
-           the window bounds and may downscale the image.
+           to physical screen pixels, which can be negative on side monitors. When working in one app,
+           bring it into view and prefer screenshot with its window title or foreground=true. Use region
+           for a small area at full resolution. Save whole-desktop captures for finding windows or
+           interactions across apps. Use max_dimension to request a smaller image when detail is unnecessary.
+           Use mouse_path with ordered points and button="left" for a continuous stroke in a drawing app.
+           Repeat the first point at the end to close a shape. Omit button for movement without pressing.
+           Use screenshot with wait_ms when a tooltip, menu or animation needs time to appear.
            Before typing, focus the window and click the editable field. Use type directly for Unicode and
            multiline text in one call. It sends newlines as Enter presses. Verify with a window capture
            and leave the text alone if it is correct. If an action fails, use list_windows to check which

@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -74,7 +73,7 @@ internal static class Program
         // and screen captures must not be DPI-virtualized. Avalonia would set
         // this anyway; doing it first keeps the computer-use tooling honest.
         // Fails silently if the process is already DPI-aware.
-        SetProcessDpiAwarenessContext(new IntPtr(-4)); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        ComputerUse.EnablePhysicalPixels();
 
         // Optional CLI argument: a starting directory for the agent.
         BuiltinTools.Configure(opts.Workdir);
@@ -82,9 +81,6 @@ internal static class Program
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
         return 0;
     }
-
-    [DllImport("user32.dll")]
-    private static extern bool SetProcessDpiAwarenessContext(IntPtr valueContext);
 
     private static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()

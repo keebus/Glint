@@ -26,6 +26,11 @@ internal static class ComputerUse
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+
+    public static void EnablePhysicalPixels() => SetProcessDpiAwarenessContext(new IntPtr(-4)); // Per-Monitor V2
+
     /// <summary>Virtual desktop bounds in physical pixels.</summary>
     public static (int X, int Y, int Width, int Height) VirtualScreen() =>
         (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
@@ -36,7 +41,8 @@ internal static class ComputerUse
     /// <param name="Png">PNG-encoded image bytes.</param>
     /// <param name="ScreenWidth">Real virtual-desktop size the image covers.</param>
     /// <param name="ImageWidth">Size of the PNG (possibly downscaled).</param>
-    public sealed record Screenshot(byte[] Png, int ScreenWidth, int ScreenHeight, int ImageWidth, int ImageHeight);
+    public sealed record Screenshot(byte[] Png, int ScreenWidth, int ScreenHeight,
+        int ImageWidth, int ImageHeight, int OriginX, int OriginY, string? WindowTitle = null);
 
     /// <summary>
     /// Captures the whole virtual desktop. If it exceeds <paramref name="maxDimension"/>
@@ -51,39 +57,74 @@ internal static class ComputerUse
         return CaptureRect(vx, vy, vw, vh, maxDimension);
     }
 
-    /// <summary>A captured window plus its screen origin (for coordinate mapping).</summary>
-    public sealed record WindowShot(Screenshot Image, int OriginX, int OriginY);
-
     /// <summary>
     /// Captures the visible desktop within the window bounds, downscaling to
     /// the specified maximum dimension if needed. Overlapping windows are visible.
     /// Throws when no visible window matches or the window is minimized.
     /// </summary>
-    public static WindowShot CaptureWindow(string titleSubstring, int maxDimension)
+    public static Screenshot CaptureWindow(string titleSubstring, int maxDimension)
     {
-        var (hwnd, _) = FindWindowByTitle(titleSubstring);
+        var (hwnd, title) = FindWindowByTitle(titleSubstring);
         if (hwnd == IntPtr.Zero)
             throw new ArgumentException(
                 $"No visible window with “{titleSubstring}” in its title. " +
                 "Use the list_windows action to see what is open.");
+        return CaptureWindowBounds(hwnd, title, maxDimension);
+    }
+
+    public static Screenshot CaptureForegroundWindow(int maxDimension)
+    {
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero)
+            throw new InvalidOperationException("There is no foreground window. Use list_windows to find a capture target.");
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == (uint)Environment.ProcessId)
+            throw new InvalidOperationException("Glint is in the foreground. Specify the target by its window title.");
+
+        var title = new StringBuilder(GetWindowTextLength(hwnd) + 1);
+        GetWindowText(hwnd, title, title.Capacity);
+        return CaptureWindowBounds(hwnd, title.ToString(), maxDimension);
+    }
+
+    private static Screenshot CaptureWindowBounds(IntPtr hwnd, string title, int maxDimension)
+    {
         if (IsIconic(hwnd))
             throw new InvalidOperationException(
                 "The target window is minimized — focus it first (focus_window restores it).");
         if (!GetWindowRect(hwnd, out var r))
             throw new InvalidOperationException("Could not read the window rectangle.");
 
-        var shot = CaptureRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, maxDimension);
-        return new WindowShot(shot, r.Left, r.Top);
+        return CaptureVisibleRegion(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, maxDimension)
+            with { WindowTitle = title };
+    }
+
+    public static Screenshot CaptureVisibleRegion(int x, int y, int width, int height, int maxDimension)
+    {
+        if (width <= 0 || height <= 0)
+            throw new ArgumentException("Screenshot width and height must be positive.");
+
+        var (vx, vy, vw, vh) = VirtualScreen();
+        int left = Math.Max(x, vx), top = Math.Max(y, vy);
+        long right = Math.Min((long)x + width, (long)vx + vw);
+        long bottom = Math.Min((long)y + height, (long)vy + vh);
+        if (left >= right || top >= bottom ||
+            MonitorFromRect(new RECTL { Left = left, Top = top, Right = (int)right, Bottom = (int)bottom }, 0) == IntPtr.Zero)
+            throw new ArgumentException("The capture rectangle does not intersect an active monitor.");
+
+        return CaptureRect(left, top, (int)right - left, (int)bottom - top, maxDimension);
     }
 
     /// <summary>
     /// Captures a rectangle of the virtual desktop (physical pixels) and
     /// returns it as PNG, downscaled to at most <paramref name="maxDimension"/>.
     /// </summary>
-    public static Screenshot CaptureRect(int x, int y, int width, int height, int maxDimension)
+    private static Screenshot CaptureRect(int x, int y, int width, int height, int maxDimension)
     {
         if (width <= 0 || height <= 0)
             throw new InvalidOperationException("Capture rectangle must have positive size.");
+
+        if ((long)width * height > Array.MaxLength / 4)
+            throw new ArgumentException("The capture rectangle is too large. Capture a window or smaller region.");
 
         IntPtr screenDc = IntPtr.Zero, memDc = IntPtr.Zero, bmp = IntPtr.Zero;
         try
@@ -92,10 +133,14 @@ internal static class ComputerUse
             if (screenDc == IntPtr.Zero) throw CaptureFailed();
             memDc = CreateCompatibleDC(screenDc);
             bmp = CreateCompatibleBitmap(screenDc, width, height);
-            if (memDc == IntPtr.Zero || bmp == IntPtr.Zero || SelectObject(memDc, bmp) == IntPtr.Zero)
+            if (memDc == IntPtr.Zero || bmp == IntPtr.Zero)
+                throw CaptureFailed();
+            IntPtr previous = SelectObject(memDc, bmp);
+            if (previous == IntPtr.Zero)
                 throw CaptureFailed();
 
-            if (!BitBlt(memDc, 0, 0, width, height, screenDc, x, y, SRCCOPY))
+            bool copied = BitBlt(memDc, 0, 0, width, height, screenDc, x, y, SRCCOPY | CAPTUREBLT);
+            if (SelectObject(memDc, previous) == IntPtr.Zero || !copied)
                 throw CaptureFailed();
 
             // Negative height → top-down DIB: row 0 is the top of the capture.
@@ -109,7 +154,7 @@ internal static class ComputerUse
                 biCompression = BI_RGB,
             };
             var bgra = new byte[width * height * 4];
-            if (GetDIBits(memDc, bmp, 0, (uint)height, bgra, ref bmi, DIB_RGB_COLORS) == 0)
+            if (GetDIBits(screenDc, bmp, 0, (uint)height, bgra, ref bmi, DIB_RGB_COLORS) != height)
                 throw CaptureFailed();
 
             int iw = width, ih = height;
@@ -119,12 +164,12 @@ internal static class ComputerUse
             else
                 rgb = BgraToRgb(bgra, width * height);
 
-            return new Screenshot(EncodePng(rgb, iw, ih), width, height, iw, ih);
+            return new Screenshot(EncodePng(rgb, iw, ih), width, height, iw, ih, x, y);
         }
         finally
         {
-            if (bmp != IntPtr.Zero) DeleteObject(bmp);
             if (memDc != IntPtr.Zero) DeleteDC(memDc);
+            if (bmp != IntPtr.Zero) DeleteObject(bmp);
             if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
         }
     }
@@ -133,6 +178,7 @@ internal static class ComputerUse
         new("Screen capture failed (GDI BitBlt/GetDIBits returned an error).");
 
     private const uint SRCCOPY = 0x00CC0020;
+    private const uint CAPTUREBLT = 0x40000000;
     private const uint BI_RGB = 0;
     private const uint DIB_RGB_COLORS = 0;
 
@@ -353,6 +399,7 @@ internal static class ComputerUse
     private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    private const uint MOUSEEVENTF_MOVE_NOCOALESCE = 0x2000;
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
 
@@ -412,17 +459,12 @@ internal static class ComputerUse
     private static readonly int InputSize = Marshal.SizeOf<INPUT>();
 
     /// <summary>Maps a physical-pixel coordinate to the 0..65535 absolute space.</summary>
-    private static int ToAbsolute(int value, bool horizontal)
-    {
-        var (vx, vy, vw, vh) = VirtualScreen();
-        int origin = horizontal ? vx : vy;
-        int span = horizontal ? vw : vh;
-        return (int)Math.Clamp((long)(value - origin) * 65535 / Math.Max(1, span - 1), 0, 65535);
-    }
+    private static int ToAbsolute(int value, int origin, int span) =>
+        // Round up to the first normalized unit that maps into this pixel.
+        (int)(((long)(value - origin) * 65536 + span - 1) / span);
 
-    private static void SendMouse(uint flags, int dx = 0, int dy = 0, uint data = 0)
-    {
-        var input = new INPUT
+    private static INPUT MouseInput(uint flags, int dx = 0, int dy = 0, uint data = 0) =>
+        new()
         {
             type = INPUT_MOUSE,
             u = new INPUT.Union
@@ -437,27 +479,10 @@ internal static class ComputerUse
                 },
             },
         };
-        if (SendInput(1, [input], InputSize) == 0)
-            throw Blocked("Mouse");
-    }
-
-    private static void SendKey(ushort vk, bool up)
+    private static void SendMouse(uint flags, uint data = 0)
     {
-        var input = new INPUT
-        {
-            type = INPUT_KEYBOARD,
-            u = new INPUT.Union
-            {
-                ki = new KEYBDINPUT
-                {
-                    wVk = vk,
-                    dwFlags = up ? KEYEVENTF_KEYUP : 0,
-                    dwExtraInfo = ExtraInfo,
-                },
-            },
-        };
-        if (SendInput(1, [input], InputSize) == 0)
-            throw Blocked("Keyboard");
+        if (SendInput(1, [MouseInput(flags, data: data)], InputSize) == 0)
+            throw Blocked("Mouse");
     }
 
     private static InvalidOperationException Blocked(string what) =>
@@ -468,58 +493,159 @@ internal static class ComputerUse
 
     public enum MouseButton { Left, Right, Middle }
 
-    public static void MoveMouse(int x, int y) =>
-        SendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            ToAbsolute(x, horizontal: true), ToAbsolute(y, horizontal: false));
+    [StructLayout(LayoutKind.Sequential)]
+    public readonly record struct ScreenPoint(int X, int Y);
 
-    public static void Click(int x, int y, MouseButton button, bool doubleClick)
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(ScreenPoint point, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromRect(in RECTL rect, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out ScreenPoint point);
+
+    public static ScreenPoint CursorPosition() =>
+        GetCursorPos(out var point) ? point : throw new InvalidOperationException("Could not read the cursor position.");
+
+    private static INPUT MouseMoveInput(ScreenPoint point)
     {
-        MoveMouse(x, y);
-        var (down, up) = button switch
-        {
-            MouseButton.Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-            MouseButton.Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-            _ => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-        };
-        SendMouse(down);
-        SendMouse(up);
+        var (x, y) = point;
+        var (vx, vy, vw, vh) = VirtualScreen();
+        if (x < vx || y < vy || (long)x >= (long)vx + vw || (long)y >= (long)vy + vh ||
+            MonitorFromPoint(point, 0) == IntPtr.Zero)
+            throw new ArgumentException($"Point ({x}, {y}) is outside the active monitors. Take a screenshot to check the coordinates.");
+
+        return MouseInput(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK |
+            MOUSEEVENTF_MOVE_NOCOALESCE, ToAbsolute(x, vx, vw), ToAbsolute(y, vy, vh));
+    }
+
+    public static void MoveMouse(int x, int y) => SendMove(MouseMoveInput(new ScreenPoint(x, y)));
+
+    private static void SendMove(INPUT input)
+    {
+        if (SendInput(1, [input], InputSize) != 1)
+            throw Blocked("Mouse movement");
+    }
+
+    private static (uint Down, uint Up) ButtonFlags(MouseButton button) => button switch
+    {
+        MouseButton.Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        MouseButton.Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        _ => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+    };
+
+    public static void Click(int x, int y, MouseButton button, bool doubleClick, CancellationToken ct)
+    {
+        var move = MouseMoveInput(new ScreenPoint(x, y));
+        var (down, up) = ButtonFlags(button);
+        INPUT[] click = [move, MouseInput(down), MouseInput(up)];
+        SendClick();
         if (doubleClick)
         {
-            Thread.Sleep(50); // land inside the OS double-click window
-            SendMouse(down);
-            SendMouse(up);
+            Wait(50, ct);
+            SendClick();
+        }
+
+        void SendClick()
+        {
+            ct.ThrowIfCancellationRequested();
+            uint sent = SendInput((uint)click.Length, click, InputSize);
+            if (sent == click.Length) return;
+            if (sent == 2) SendMouse(up);
+            throw Blocked("Mouse click");
         }
     }
 
     /// <summary>Wheel scroll; optionally move the cursor to (x, y) first.</summary>
     public static void Scroll(int? x, int? y, string direction, int amount)
     {
-        if (x is int px && y is int py)
-            MoveMouse(px, py);
-
         uint delta = (uint)(120 * Math.Clamp(amount, 1, 10));
-        switch (direction)
+        var (wheel, data) = direction switch
         {
-            case "up": SendMouse(MOUSEEVENTF_WHEEL, data: delta); break;
-            case "down": SendMouse(MOUSEEVENTF_WHEEL, data: unchecked(0u - delta)); break;
-            case "left": SendMouse(MOUSEEVENTF_HWHEEL, data: unchecked(0u - delta)); break;
-            case "right": SendMouse(MOUSEEVENTF_HWHEEL, data: delta); break;
-            default: throw new ArgumentException($"Unknown scroll direction '{direction}' (use up/down/left/right).");
+            "up" => (MOUSEEVENTF_WHEEL, delta),
+            "down" => (MOUSEEVENTF_WHEEL, unchecked(0u - delta)),
+            "left" => (MOUSEEVENTF_HWHEEL, unchecked(0u - delta)),
+            "right" => (MOUSEEVENTF_HWHEEL, delta),
+            _ => throw new ArgumentException($"Unknown scroll direction '{direction}' (use up/down/left/right)."),
+        };
+        INPUT[] inputs = x is int px && y is int py
+            ? [MouseMoveInput(new ScreenPoint(px, py)), MouseInput(wheel, data: data)]
+            : [MouseInput(wheel, data: data)];
+        if (SendInput((uint)inputs.Length, inputs, InputSize) != inputs.Length)
+            throw Blocked("Mouse wheel");
+    }
+
+    /// <summary>Follows a polyline, holding an optional button only for this call.</summary>
+    public static void MovePath(ScreenPoint[] points, MouseButton? button, int durationMs, CancellationToken ct)
+    {
+        var start = MouseMoveInput(points[0]);
+        var lengths = new double[points.Length - 1];
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            double dx = (double)points[i + 1].X - points[i].X;
+            double dy = (double)points[i + 1].Y - points[i].Y;
+            lengths[i] = Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        // Prepare the full gesture before moving or pressing anything. Allocate
+        // time by distance, keeping every waypoint even for short segments.
+        double total = lengths.Sum();
+        double elapsed = 0;
+        var moves = new List<(INPUT Input, int AtMs)>();
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            double segmentMs = total == 0 ? (double)durationMs / lengths.Length : durationMs * lengths[i] / total;
+            int steps = Math.Max(1, (int)Math.Ceiling(segmentMs / 12));
+            var from = points[i];
+            var to = points[i + 1];
+            for (int step = 1; step <= steps; step++)
+            {
+                double fraction = (double)step / steps;
+                var point = new ScreenPoint(
+                    (int)Math.Round(from.X + ((double)to.X - from.X) * fraction),
+                    (int)Math.Round(from.Y + ((double)to.Y - from.Y) * fraction));
+                moves.Add((MouseMoveInput(point), (int)Math.Round(elapsed + segmentMs * fraction)));
+            }
+            elapsed += segmentMs;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        SendMove(start);
+        if (button is not { } held)
+        {
+            PlayMoves();
+            return;
+        }
+
+        var (down, up) = ButtonFlags(held);
+        ct.ThrowIfCancellationRequested();
+        SendMouse(down);
+        try
+        {
+            Wait(25, ct);
+            PlayMoves();
+        }
+        finally
+        {
+            SendMouse(up);
+        }
+
+        void PlayMoves()
+        {
+            var clock = Stopwatch.StartNew();
+            foreach (var (input, atMs) in moves)
+            {
+                Wait(Math.Max(0, atMs - (int)clock.ElapsedMilliseconds), ct);
+                SendMove(input);
+            }
         }
     }
 
-    public static void Drag(int x1, int y1, int x2, int y2, int steps = 10)
+    private static void Wait(int milliseconds, CancellationToken ct)
     {
-        MoveMouse(x1, y1);
-        SendMouse(MOUSEEVENTF_LEFTDOWN);
-        for (int i = 1; i <= steps; i++)
-        {
-            int x = x1 + (x2 - x1) * i / steps;
-            int y = y1 + (y2 - y1) * i / steps;
-            SendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                ToAbsolute(x, horizontal: true), ToAbsolute(y, horizontal: false));
-        }
-        SendMouse(MOUSEEVENTF_LEFTUP);
+        if (milliseconds > 0) ct.WaitHandle.WaitOne(milliseconds);
+        ct.ThrowIfCancellationRequested();
     }
 
     // ---- keyboard actions ----
@@ -531,7 +657,7 @@ internal static class ComputerUse
     /// included) ignore an injected Unicode LF character, which silently
     /// collapses multi-line text into one line.
     /// </summary>
-    public static void TypeText(string text)
+    public static void TypeText(string text, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(text)) return;
 
@@ -552,11 +678,11 @@ internal static class ComputerUse
             }
             if (batch.Count >= 256)
             {
-                Flush(batch);
+                FlushText(batch, ct);
                 batch.Clear();
             }
         }
-        if (batch.Count > 0) Flush(batch);
+        if (batch.Count > 0) FlushText(batch, ct);
     }
 
     private const ushort VK_RETURN = 0x0D;
@@ -579,10 +705,13 @@ internal static class ComputerUse
         },
     };
 
-    private static void Flush(List<INPUT> batch)
+    private static void FlushText(List<INPUT> batch, CancellationToken ct)
     {
-        if (SendInput((uint)batch.Count, batch.ToArray(), InputSize) == 0)
-            throw Blocked("Keyboard");
+        ct.ThrowIfCancellationRequested();
+        int sent = (int)SendInput((uint)batch.Count, batch.ToArray(), InputSize);
+        if (sent == batch.Count) return;
+        if (sent % 2 != 0) SendInput(1, [batch[sent]], InputSize);
+        throw Blocked("Keyboard");
     }
 
     private static readonly Dictionary<string, ushort> KeyVk = new(StringComparer.OrdinalIgnoreCase);
@@ -636,7 +765,7 @@ internal static class ComputerUse
     }
 
     /// <summary>Presses a single named key (enter, esc, tab, f5, up, win…) or one character.</summary>
-    public static void PressKey(string name)
+    public static void PressKey(string name, CancellationToken ct)
     {
         name = name.Trim();
         if (name.Length == 0)
@@ -644,20 +773,19 @@ internal static class ComputerUse
 
         // Combinations are a hotkey — accept them here too so "ctrl+a" via the
         // key action works instead of erroring out.
-        if (name.Contains('+'))
+        if (name.Length > 1 && name.Contains('+'))
         {
-            PressHotkey(name);
+            PressHotkey(name, ct);
             return;
         }
 
         if (KeyVk.TryGetValue(name, out ushort vk))
         {
-            SendKey(vk, up: false);
-            SendKey(vk, up: true);
+            PressChord([vk], ct);
         }
         else if (name.Length == 1)
         {
-            TypeText(name); // single symbol character
+            TypeText(name, ct); // single symbol character
         }
         else
         {
@@ -667,16 +795,11 @@ internal static class ComputerUse
     }
 
     /// <summary>Presses a '+'-joined combination, e.g. ctrl+shift+s or alt+tab.</summary>
-    public static void PressHotkey(string combo)
+    public static void PressHotkey(string combo, CancellationToken ct)
     {
         var tokens = combo.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (tokens.Length == 0)
             throw new ArgumentException("Missing hotkey combination.");
-
-        var lowered = tokens.Select(t => t.ToLowerInvariant()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (lowered.Contains("ctrl") && lowered.Contains("alt") && (lowered.Contains("delete") || lowered.Contains("del")))
-            throw new NotSupportedException(
-                "Ctrl+Alt+Del is a Windows secure attention sequence and cannot be injected.");
 
         var mods = new List<ushort>();
         ushort? main = null;
@@ -684,7 +807,8 @@ internal static class ComputerUse
         {
             if (Modifiers.Contains(token))
             {
-                mods.Add(KeyVk[token.ToLowerInvariant()]);
+                ushort modifier = KeyVk[token];
+                if (!mods.Contains(modifier)) mods.Add(modifier);
             }
             else if (main is null && KeyVk.TryGetValue(token, out var vk))
             {
@@ -699,11 +823,29 @@ internal static class ComputerUse
         }
         if (main is null)
             throw new ArgumentException($"Hotkey '{combo}' has no non-modifier key.");
+        if (main == KeyVk["delete"] && mods.Contains(KeyVk["ctrl"]) && mods.Contains(KeyVk["alt"]))
+            throw new NotSupportedException(
+                "Ctrl+Alt+Del is a Windows secure attention sequence and cannot be injected.");
 
-        foreach (var m in mods) SendKey(m, up: false);
-        SendKey(main.Value, up: false);
-        SendKey(main.Value, up: true);
-        foreach (var m in mods) SendKey(m, up: true);
+        mods.Add(main.Value);
+        PressChord(mods, ct);
+    }
+
+    private static void PressChord(IReadOnlyList<ushort> keys, CancellationToken ct)
+    {
+        var inputs = new INPUT[keys.Count * 2];
+        for (int i = 0; i < keys.Count; i++)
+        {
+            inputs[i] = KeyVkInput(keys[i], 0);
+            inputs[inputs.Length - 1 - i] = KeyVkInput(keys[i], KEYEVENTF_KEYUP);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        int sent = (int)SendInput((uint)inputs.Length, inputs, InputSize);
+        if (sent == inputs.Length) return;
+        int held = Math.Min(sent, inputs.Length - sent);
+        if (held > 0) SendInput((uint)held, inputs[^held..], InputSize);
+        throw Blocked("Keyboard");
     }
 
     // ---- windows ----
@@ -728,7 +870,7 @@ internal static class ComputerUse
     private const int SW_RESTORE = 9;
 
     [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int cmd);
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int cmd);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -796,7 +938,11 @@ internal static class ComputerUse
 
             GetWindowThreadProcessId(hWnd, out uint pid);
             string process;
-            try { process = Process.GetProcessById((int)pid).ProcessName; }
+            try
+            {
+                using var owner = Process.GetProcessById((int)pid);
+                process = owner.ProcessName;
+            }
             catch { process = "?"; }
 
             string state = hWnd == foreground ? " [foreground]" : IsIconic(hWnd) ? " [minimized]" : "";
@@ -824,50 +970,30 @@ internal static class ComputerUse
     /// <paramref name="titleSubstring"/> to the foreground. Best effort:
     /// Windows may refuse when the target is elevated.
     /// </summary>
-    public static string FocusWindow(string titleSubstring)
+    public static string FocusWindow(string titleSubstring, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(titleSubstring))
             throw new ArgumentException("Missing window title substring.");
 
         var (found, foundTitle) = FindWindowByTitle(titleSubstring);
         if (found == IntPtr.Zero)
-            return $"No visible window with “{titleSubstring}” in its title. " +
-                   "Use the list_windows action to see what is open.";
+            throw new ArgumentException($"No visible window with “{titleSubstring}” in its title. " +
+                "Use the list_windows action to see what is open.");
 
+        ct.ThrowIfCancellationRequested();
         if (IsIconic(found))
-            ShowWindow(found, SW_RESTORE);
+            ShowWindowAsync(found, SW_RESTORE);
 
-        bool focused = TryFocus(found);
+        bool focused = TryFocus(found, ct);
         if (!focused)
         {
-            Thread.Sleep(60); // one retry after a beat — foreground changes race
-            focused = TryFocus(found);
+            Wait(60, ct);
+            focused = TryFocus(found, ct);
         }
-        if (!focused && GetWindowRect(found, out var r) &&
-            (r.Right - r.Left) > 0 && (r.Bottom - r.Top) > 0)
-        {
-            // Last resort: a real click on the title bar always activates a
-            // window (SetForegroundWindow alone is denied for background
-            // processes in several situations). Click the center of the title
-            // strip — clear of the minimize/maximize/close buttons.
-            int tx = (r.Left + r.Right) / 2;
-            int ty = r.Top + 12;
-            try
-            {
-                Click(tx, ty, MouseButton.Left, doubleClick: false);
-                Thread.Sleep(150);
-                focused = GetForegroundWindow() == found;
-            }
-            catch
-            {
-                // input blocked (elevated target / secure desktop) — report below
-            }
-        }
-
-        return focused
-            ? $"Focused window: “{foundTitle}”."
-            : $"Tried to focus “{foundTitle}” but Windows kept another window in the " +
-              "foreground — the target may be elevated (running as admin).";
+        if (!focused)
+            throw new InvalidOperationException($"Windows did not bring “{foundTitle}” to the foreground. " +
+                "Use a fresh screenshot to locate the window or its taskbar button before clicking.");
+        return $"Focused window: “{foundTitle}”.";
     }
 
     /// <summary>
@@ -876,18 +1002,21 @@ internal static class ComputerUse
     /// window (attaching other pairs does nothing). SetForegroundWindow's
     /// effect can lag a few ms, so poll briefly before giving up.
     /// </summary>
-    private static bool TryFocus(IntPtr hwnd)
+    private static bool TryFocus(IntPtr hwnd, CancellationToken ct)
     {
         uint current = GetCurrentThreadId();
         uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
         bool attached = fgThread != 0 && fgThread != current && AttachThreadInput(current, fgThread, true);
-        SetForegroundWindow(hwnd);
-        if (attached) AttachThreadInput(current, fgThread, false);
+        try { SetForegroundWindow(hwnd); }
+        finally
+        {
+            if (attached) AttachThreadInput(current, fgThread, false);
+        }
 
         for (int i = 0; i < 15; i++)
         {
-            if (GetForegroundWindow() == hwnd) return true;
-            Thread.Sleep(20);
+            if (GetForegroundWindow() == hwnd && !IsIconic(hwnd)) return true;
+            Wait(20, ct);
         }
         return false;
     }

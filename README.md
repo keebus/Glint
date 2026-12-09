@@ -70,7 +70,17 @@ Use `--effort low|medium|high|max` to set reasoning effort, `--max-rounds N` to 
 
 - **Files and shell.** Glint can list, search, read, and edit files, open paths, and run PowerShell. These tools run with your Windows account's permissions. The working directory is the starting location for relative paths.
 - **Web.** Glint can fetch URLs and search with DuckDuckGo or a self-hosted SearXNG instance.
-- **Desktop.** Glint can capture screenshots, click, type, and switch windows. A blue frame indicates desktop control in the tray app. Press **Esc** to interrupt it. Windows limits injected input on elevated windows and the secure desktop.
+- **Desktop.** Glint can capture the desktop, a window's visible bounds, or a region. It can click, draw continuous strokes, drag, scroll, type, and switch windows. A blue frame indicates desktop control in the tray app. Press **Esc** to interrupt it. Windows limits injected input on elevated windows and the secure desktop.
+
+For quicker screenshots on high-resolution displays, use `{"action":"screenshot","window":"Paint"}` or `{"action":"screenshot","foreground":true}`. Glint captures the visible area within the window bounds. Use `max_dimension` to request a smaller image when you need less detail.
+
+The `computer` tool uses physical screen pixels. For a continuous stroke in Paint, select a brush, take a screenshot, and pass canvas points to `mouse_path`. Choose points inside the canvas using the screenshot's coordinate mapping. For example, this traces a triangle if all three points are on the canvas.
+
+```json
+{"action":"mouse_path","button":"left","duration_ms":900,"points":[{"x":420,"y":340},{"x":510,"y":490},{"x":330,"y":490},{"x":420,"y":340}]}
+```
+
+Each path takes 2–128 points. Glint holds the selected button for one path and releases it at the end or on cancellation. Omit `button` to move without pressing. Use `drag` for a two-point gesture, `mouse_position` to read the cursor, or `screenshot` with `region: {"x":330,"y":340,"width":200,"height":170}` to verify the result up close.
 - **Model requests.** The selected endpoint receives the conversation and relevant tool results, which may include file contents, shell output, or screenshots. Choose a provider appropriate for that data.
 - **Persistence.** Conversation history stays in memory. Settings live in `%APPDATA%\Glint\settings.json`, with API keys encrypted for the current Windows user. Explicit memory notes go to `%APPDATA%\Glint\memory.md`. Opt-in debug logs can contain prompts, model output, and tool arguments and results. The default log directory is `%TEMP%\Glint`.
 

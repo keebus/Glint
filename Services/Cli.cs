@@ -220,6 +220,7 @@ public static class Cli
     /// </summary>
     public static async Task<int> RunAsync(CliOptions opts)
     {
+        ComputerUse.EnablePhysicalPixels();
         // Prompt: argument, '-' or piped stdin. A redirected stdin is read
         // until EOF — standard pipe semantics for a dedicated CLI executable.
         string? prompt = opts.Prompt;
