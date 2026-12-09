@@ -257,15 +257,20 @@ public static class Cli
 
         BuiltinTools.Configure(opts.Workdir);
         var workdir = BuiltinTools.WorkingDirectory;
+        ModelSettings settings;
         EndpointInfo endpoint;
-        try { endpoint = ModelSettings.Load(ModelSettings.FilePath).ResolveEndpoint(); }
+        try
+        {
+            settings = ModelSettings.Load(ModelSettings.FilePath);
+            endpoint = settings.ResolveEndpoint();
+        }
         catch (Exception ex) when (ModelSettings.IsReadError(ex))
         {
             await WarnAsync($"could not read {ModelSettings.FilePath}: {ex.Message}");
             return 1;
         }
         var llm = new LlmClient(endpoint);
-        var tools = BuiltinTools.Create();
+        var tools = settings.CreateEnabledTools();
         var runner = new AgentRunner(llm, tools, workdir)
         {
             MaxRounds = opts.MaxRounds ?? AgentRunner.DefaultMaxRounds,

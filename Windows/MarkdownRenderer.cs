@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 
 namespace Glint.Windows;
@@ -61,7 +63,8 @@ public static class MarkdownRenderer
         @"|(?<bold>\*\*(?!\s)[^\n]*?(?<!\s)\*\*)" +
         @"|(?<italic>\*(?![\s*])[^\n]*?(?<!\s)\*)" +
         @"|(?<strike>~~(?!\s)[^\n]*?(?<!\s)~~)" +
-        @"|(?<link>\[[^\[\]\n]+\]\((?<url>[^)\s]+)\))" +
+        @"|(?<link>\[(?<label>[^\[\]\n]+)\]\((?<url>[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\))" +
+        @"|<(?<enclosed>https?://[^\s<>]+)>" +
         @"|(?<auto>https?://[^\s<>]+)",
         RegexOptions.Compiled);
 
@@ -283,7 +286,7 @@ public static class MarkdownRenderer
 
     // ---- block builders ----
 
-    private static SelectableTextBlock NewText(MarkdownStyle style, double sizeFactor = 1.0) => new()
+    private static MarkdownTextBlock NewText(MarkdownStyle style, double sizeFactor = 1.0) => new()
     {
         FontSize = style.FontSize * sizeFactor,
         Foreground = style.Foreground,
@@ -443,7 +446,7 @@ public static class MarkdownRenderer
 
     // ---- inline rendering ----
 
-    private static void AppendInlines(TextBlock tb, string text, MarkdownStyle style)
+    private static void AppendInlines(MarkdownTextBlock tb, string text, MarkdownStyle style)
     {
         if (string.IsNullOrEmpty(text)) return;
 
@@ -467,21 +470,92 @@ public static class MarkdownRenderer
             else if (m.Groups["strike"].Success)
                 inlines.Add(new Run(m.Value[2..^2]) { TextDecorations = Strike });
             else if (m.Groups["link"].Success)
+                tb.AddLink(m.Groups["label"].Value, m.Groups["url"].Value, style.LinkForeground);
+            else if (m.Groups["enclosed"].Success)
             {
-                int lb = m.Value.IndexOf('['), rb = m.Value.IndexOf(']');
-                var linkText = lb >= 0 && rb > lb ? m.Value[(lb + 1)..rb] : m.Value;
-                inlines.Add(new Run(linkText)
-                    { Foreground = style.LinkForeground, TextDecorations = Underline });
+                var url = m.Groups["enclosed"].Value;
+                tb.AddLink(url, url, style.LinkForeground);
             }
             else if (m.Groups["auto"].Success)
             {
-                var url = m.Value;
-                while (url.Length > 0 && ".,;:!?".IndexOf(url[^1]) >= 0) url = url[..^1];
-                inlines.Add(new Run(url)
-                    { Foreground = style.LinkForeground, TextDecorations = Underline });
+                var url = TrimBareUrl(m.Value);
+                tb.AddLink(url, url, style.LinkForeground);
+                if (url.Length < m.Length) inlines.Add(new Run(m.Value[url.Length..]));
             }
         }
         if (pos < text.Length)
             inlines.Add(new Run(text[pos..]));
+    }
+
+    private static string TrimBareUrl(string url)
+    {
+        var excessClosingParens = url.Count(c => c == ')') - url.Count(c => c == '(');
+        var end = url.Length;
+        while (end > 0)
+        {
+            var last = url[end - 1];
+            if (last == ')' && excessClosingParens > 0) excessClosingParens--;
+            else if (!".,;:!?".Contains(last)) break;
+            end--;
+        }
+        return url[..end];
+    }
+
+    // Keep links as text runs so they wrap and remain part of the selection.
+    private sealed class MarkdownTextBlock : SelectableTextBlock
+    {
+        private static readonly Cursor LinkCursor = new(StandardCursorType.Hand);
+        private readonly Dictionary<Run, Uri> _links = new();
+        private Uri? _pressedLink;
+
+        internal void AddLink(string label, string destination, IBrush foreground)
+        {
+            var run = new Run(label);
+            Inlines!.Add(run);
+            if (!Uri.TryCreate(destination, UriKind.Absolute, out var uri) ||
+                uri.Scheme is not ("http" or "https" or "mailto")) return;
+
+            run.Foreground = foreground;
+            run.TextDecorations = Underline;
+            if (_links.Count == 0)
+            {
+                PointerMoved += (_, e) => Cursor = GetLink(e.GetPosition(this)) is null ? null : LinkCursor;
+                PointerExited += (_, _) => Cursor = null;
+                AddHandler(PointerPressedEvent, (_, e) =>
+                {
+                    // Selection can invalidate the layout before the tap is raised.
+                    var point = e.GetCurrentPoint(this);
+                    _pressedLink = point.Properties.IsLeftButtonPressed ? GetLink(point.Position) : null;
+                }, RoutingStrategies.Tunnel);
+                Tapped += OnLinkTapped;
+            }
+            _links.Add(run, uri);
+        }
+
+        private Uri? GetLink(Point point)
+        {
+            var start = 0;
+            foreach (var run in Inlines!.OfType<Run>())
+            {
+                var length = run.Text?.Length ?? 0;
+                if (_links.TryGetValue(run, out var uri) &&
+                    TextLayout.HitTestTextRange(start, length).Any(rect => rect.Contains(point)))
+                    return uri;
+                start += length;
+            }
+            return null;
+        }
+
+        private async void OnLinkTapped(object? sender, TappedEventArgs e)
+        {
+            var uri = _pressedLink;
+            _pressedLink = null;
+            if (SelectionStart != SelectionEnd || uri is null ||
+                TopLevel.GetTopLevel(this) is not { } topLevel) return;
+
+            e.Handled = true;
+            try { await topLevel.Launcher.LaunchUriAsync(uri); }
+            catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
+        }
     }
 }

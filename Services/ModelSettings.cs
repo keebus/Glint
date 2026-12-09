@@ -12,7 +12,14 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     internal static readonly ModelSettings Empty = new([], [], null);
 
+    public string[]? DisabledTools { get; init; }
+
     internal static string FilePath => Path.Combine(BuiltinTools.DataDirectory, "settings.json");
+
+    internal bool IsToolEnabled(string name) => DisabledTools?.Contains(name, StringComparer.Ordinal) != true;
+
+    internal IReadOnlyList<ToolSpec> CreateEnabledTools() =>
+        BuiltinTools.Create().Where(tool => IsToolEnabled(tool.Name)).ToArray();
 
     internal static ModelSettings Load(string path)
     {

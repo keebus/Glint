@@ -10,7 +10,7 @@
     <AssemblyName>Glint.Cli</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.2.2</Version>
+    <Version>0.2.3</Version>
     <Description>Glint CLI — headless agent runs for scripts and debugging</Description>
   </PropertyGroup>
 

@@ -11,11 +11,12 @@ internal partial class SettingsWindow : Window
 {
     private readonly ObservableCollection<ProviderDraft> _providers = [];
     private readonly ObservableCollection<ModelDraft> _models = [];
+    private readonly ToolDraft[] _tools = BuiltinTools.Create().Select(tool => new ToolDraft(tool)).ToArray();
     private readonly string _settingsPath;
     private ModelDraft? _defaultModel;
     private IDisposable? _defaultLabelBinding;
 
-    public event Action<EndpointInfo>? SettingsSaved;
+    public event Action<ModelSettings, EndpointInfo>? SettingsSaved;
 
     public SettingsWindow() : this(ModelSettings.FilePath) { }
 
@@ -31,6 +32,7 @@ internal partial class SettingsWindow : Window
         try
         {
             var settings = ModelSettings.Load(_settingsPath);
+            foreach (var tool in _tools) tool.IsEnabled = settings.IsToolEnabled(tool.Name);
             foreach (var provider in settings.Providers) _providers.Add(new ProviderDraft(provider));
             foreach (var model in settings.Models)
             {
@@ -46,6 +48,7 @@ internal partial class SettingsWindow : Window
             SaveButton.IsEnabled = false;
         }
 
+        ToolList.ItemsSource = _tools;
         ProviderList.SelectedIndex = _providers.Count > 0 ? 0 : -1;
         ModelList.SelectedItem = _defaultModel ?? _models.FirstOrDefault();
         RefreshLists();
@@ -54,9 +57,10 @@ internal partial class SettingsWindow : Window
 
     private void OnPanelChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (ProvidersPanel is null || ModelsPanel is null || PanelScroll is null) return;
-        ProvidersPanel.IsVisible = Navigation.SelectedIndex != 1;
-        ModelsPanel.IsVisible = !ProvidersPanel.IsVisible;
+        if (ProvidersPanel is null || ModelsPanel is null || ToolsPanel is null || PanelScroll is null) return;
+        ProvidersPanel.IsVisible = Navigation.SelectedIndex <= 0;
+        ModelsPanel.IsVisible = Navigation.SelectedIndex == 1;
+        ToolsPanel.IsVisible = Navigation.SelectedIndex == 2;
         PanelScroll.Offset = default;
     }
 
@@ -186,14 +190,18 @@ internal partial class SettingsWindow : Window
         {
             var previous = ModelSettings.Load(_settingsPath);
             var settings = new ModelSettings(_providers.Select(provider => provider.ToSettings(newKeys)).ToArray(),
-                _models.Select(model => model.ToSettings()).ToArray(), _defaultModel?.Id);
+                _models.Select(model => model.ToSettings()).ToArray(), _defaultModel?.Id)
+            {
+                DisabledTools = (previous.DisabledTools ?? []).Except(_tools.Select(tool => tool.Name))
+                    .Concat(_tools.Where(tool => !tool.IsEnabled).Select(tool => tool.Name)).ToArray(),
+            };
             var endpoint = settings.ResolveEndpoint();
             settings.Save(_settingsPath);
             saved = true;
             var retainedKeys = settings.Providers.Select(provider => provider.ProtectedKey).ToHashSet();
             foreach (var provider in previous.Providers)
                 if (!retainedKeys.Contains(provider.ProtectedKey)) ProviderKey.Delete(provider.ProtectedKey);
-            SettingsSaved?.Invoke(endpoint);
+            SettingsSaved?.Invoke(settings, endpoint);
             Close();
         }
         catch (Exception ex) when (ModelSettings.IsReadError(ex))
@@ -205,6 +213,13 @@ internal partial class SettingsWindow : Window
             if (!saved)
                 foreach (var key in newKeys) ProviderKey.Delete(key);
         }
+    }
+
+    private sealed class ToolDraft(ToolSpec tool)
+    {
+        public string Name => tool.Name;
+        public string Description => tool.Description;
+        public bool IsEnabled { get; set; } = true;
     }
 
     private abstract class Draft(string name) : INotifyPropertyChanged

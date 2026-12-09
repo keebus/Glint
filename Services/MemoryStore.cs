@@ -145,15 +145,19 @@ public static class MemoryStore
     /// The memory section appended to the system prompt: the remember/forget
     /// convention plus the current entries (or a note that memory is empty).
     /// </summary>
-    public static string SystemSection()
+    public static string SystemSection() => SystemSection(canRemember: true, canForget: true);
+
+    internal static string SystemSection(bool canRemember, bool canForget)
     {
         var entries = Entries();
         var sb = new StringBuilder();
         sb.Append(
-            "Memory: you keep long-term notes for the user in memory.md; they are auto-loaded into every conversation and listed below.\n" +
-            "When the user explicitly asks you to remember something, call the remember tool with a brief entry — a few sentences max, stored as one line.\n" +
-            "When they ask you to forget something, call forget with a distinctive phrase from the entry.\n" +
-            "Never store secrets, and never store anything the user did not explicitly ask you to remember.\n");
+            "Memory: you keep long-term notes for the user in memory.md; they are auto-loaded into every conversation and listed below.\n");
+        if (canRemember)
+            sb.Append("When the user explicitly asks you to remember something, call the remember tool with a brief entry — a few sentences max, stored as one line.\n");
+        if (canForget)
+            sb.Append("When the user asks you to forget something, call forget with a distinctive phrase from the entry.\n");
+        sb.Append("Never store secrets, and never store anything the user did not explicitly ask you to remember.\n");
         sb.Append(entries.Count == 0
             ? "\nCurrent memory: (empty)"
             : "\nCurrent memory:\n" + string.Join("\n", entries.Select(e => "- " + e)));

@@ -17,6 +17,7 @@ public partial class App : Application
     private Session? _computerSession;
     private Func<Session>? _newSession;
     private SettingsWindow? _settingsWindow;
+    private IReadOnlyList<ToolSpec> _enabledTools = [];
     private sealed record ModelConnection(EndpointInfo Endpoint, LlmClient Client, LocalProviderLauncher? Launcher);
     private ModelConnection? _connection;
     private readonly List<LocalProviderLauncher> _providerLaunchers = [];
@@ -33,7 +34,6 @@ public partial class App : Application
     {
         base.OnFrameworkInitializationCompleted();
 
-        var tools = BuiltinTools.Create();
         var workdir = BuiltinTools.WorkingDirectory;
         var options = CliOptions.Current;
         bool usedConfiguredPath = false;
@@ -49,9 +49,9 @@ public partial class App : Application
                 $"{Path.GetFileNameWithoutExtension(path)}-{log.SessionId}{Path.GetExtension(path)}");
         }
 
-        _newSession = () => new Session(this, _connection!, tools, workdir,
+        _newSession = () => new Session(this, _connection!, _enabledTools, workdir,
             options.Debug ? SessionLog.Create("gui", _connection!.Endpoint, workdir,
-                "low ('!' markers: ! medium · !! high · !!! max)", tools) : null,
+                "low ('!' markers: ! medium · !! high · !!! max)", _enabledTools) : null,
             GetLogPath);
 
         _hotkeys = OperatingSystem.IsMacOS() ? new MacHotkeyListener() : new HotkeyListener();
@@ -89,13 +89,20 @@ public partial class App : Application
         _serverTimer.Tick += (_, _) => _ = ProbeServerAsync();
         try
         {
-            ConfigureEndpoint(ModelSettings.Load(ModelSettings.FilePath).ResolveEndpoint());
+            var settings = ModelSettings.Load(ModelSettings.FilePath);
+            ApplySettings(settings, settings.ResolveEndpoint());
         }
         catch (Exception ex) when (ModelSettings.IsReadError(ex))
         {
             // Opening a prompt will show Settings so the user can repair the configuration.
             SetServerMenu(running: false);
         }
+    }
+
+    private void ApplySettings(ModelSettings settings, EndpointInfo endpoint)
+    {
+        _enabledTools = settings.CreateEnabledTools();
+        ConfigureEndpoint(endpoint);
     }
 
     private void ConfigureEndpoint(EndpointInfo endpoint)
@@ -161,7 +168,7 @@ public partial class App : Application
 
         var window = new SettingsWindow();
         _settingsWindow = window;
-        window.SettingsSaved += ConfigureEndpoint;
+        window.SettingsSaved += ApplySettings;
         window.Closed += (_, _) => _settingsWindow = null;
         window.Show();
     }

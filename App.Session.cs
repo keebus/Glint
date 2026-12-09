@@ -245,6 +245,7 @@ public partial class App
         {
             ClearSummaryRequest();
             var connection = _connection;
+            var tools = _app._enabledTools;
             var prompt = submission.Text;
             var command = prompt.StartsWith('$') ? prompt[1..] : null;
             var (runPrompt, effort) = command is null
@@ -291,7 +292,8 @@ public partial class App
                 else
                 {
                     _debugLog?.Note($"Model for this turn: {connection.Endpoint.Model} ({connection.Endpoint.BaseUrl})");
-                    final = await _runner.RunAsync(connection.Client, modelPrompt, run.Token, effort, submission.Attachments);
+                    final = await _runner.RunAsync(connection.Client, modelPrompt, run.Token, effort,
+                        submission.Attachments, tools);
                     stats = _runner.LastResponseStats;
                 }
                 if (_closed || _resetPending) return;
