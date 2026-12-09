@@ -61,13 +61,13 @@ public partial class SessionWindow
             {
                 Left = Position.X,
                 Top = Position.Y,
-                Right = Position.X + (int)Math.Round(ClientSize.Width * RenderScaling),
-                Bottom = Position.Y + (int)Math.Round(ClientSize.Height * RenderScaling),
+                Right = Position.X + (int)Math.Round(ClientSize.Width),
+                Bottom = Position.Y + (int)Math.Round(ClientSize.Height),
             };
         }
 
-        int minimumWidth = (int)Math.Ceiling(MinimumSurfaceWidth * RenderScaling);
-        int minimumHeight = (int)Math.Ceiling(MinimumSurfaceHeight * RenderScaling);
+        int minimumWidth = (int)Math.Ceiling(MinimumSurfaceWidth * PositionScale);
+        int minimumHeight = (int)Math.Ceiling(MinimumSurfaceHeight * PositionScale);
         _resizeDrag = new ResizeDrag(e.Pointer, direction, this.PointToScreen(e.GetPosition(this)), bounds,
             Math.Min(minimumWidth, bounds.Right - bounds.Left),
             Math.Min(minimumHeight, bounds.Bottom - bounds.Top));
@@ -107,8 +107,8 @@ public partial class SessionWindow
         }
         else
         {
-            Width = (bounds.Right - bounds.Left) / RenderScaling;
-            Height = (bounds.Bottom - bounds.Top) / RenderScaling;
+            Width = bounds.Right - bounds.Left;
+            Height = bounds.Bottom - bounds.Top;
             Position = new PixelPoint(bounds.Left, bounds.Top);
         }
         e.Handled = true;

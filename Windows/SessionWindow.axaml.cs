@@ -344,7 +344,7 @@ public partial class SessionWindow : Window
             _promptResizeQueued = false;
             if (!IsPromptOpen || _shown != View.Prompt) return;
             var area = Screens.ScreenFromWindow(this)?.WorkingArea ?? GetDefaultWorkArea();
-            var scale = RenderScaling;
+            var scale = PositionScale;
             var height = GetViewHeight(View.Prompt, Width, area.Height / scale);
             if (height == _endHeight) return;
             // Grow around the work area's center while leaving the editor focused.
@@ -615,6 +615,9 @@ public partial class SessionWindow : Window
     private PixelRect GetDefaultWorkArea() => OperatingSystem.IsWindows()
         ? NativeMethods.GetWorkArea()
         : Screens.Primary?.WorkingArea ?? new PixelRect(0, 0, 1024, 768);
+
+    // Avalonia's macOS backend reports window and screen positions in logical points.
+    private double PositionScale => OperatingSystem.IsWindows() ? RenderScaling : 1;
 
     private static double Lerp(double from, double to, double t) => from + (to - from) * t;
 }

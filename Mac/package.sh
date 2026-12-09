@@ -32,7 +32,7 @@ cp Assets/Glint.icns "$contents/Resources/"
 dotnet publish Glint.Cli/Glint.Cli.csproj -c Release -r "$rid" --self-contained true -m:1 -o "$bin"
 dotnet publish Glint.csproj -c Release -r "$rid" --self-contained true --no-restore -m:1 -o "$bin"
 for binary in Glint Glint.Cli libGlintMac.dylib; do
-    xcrun lipo -verify_arch "$arch" "$bin/$binary"
+    xcrun lipo "$bin/$binary" -verify_arch "$arch"
 done
 find "$bin" -type f -name '*.dylib' -exec codesign --force --sign - --timestamp=none {} \;
 codesign --force --sign - --timestamp=none "$bin/Glint.Cli"
@@ -46,6 +46,22 @@ check_bin="$check_bundle/Contents/MacOS"
 codesign --verify --deep --strict "$check_bundle"
 test "$("$check_bin/Glint.Cli" --version)" = "Glint ${tag#v}"
 "$check_bin/Glint.Cli" --help | grep -F './Glint.Cli'
+
+python3 - "$check_bin/libGlintMac.dylib" <<'PY'
+import ctypes
+import sys
+
+desktop = ctypes.CDLL(sys.argv[1])
+desktop.GlintListWindows.restype = ctypes.c_void_p
+desktop.GlintFree.argtypes = [ctypes.c_void_p]
+desktop.GlintFree.restype = None
+result = desktop.GlintListWindows()
+try:
+    if not result or not ctypes.string_at(result).startswith(b"Visible windows"):
+        raise SystemExit("Packaged macOS desktop library failed its window-list smoke test.")
+finally:
+    desktop.GlintFree(result)
+PY
 
 "$check_bin/Glint" > "$stage/startup.log" 2>&1 &
 gui_pid=$!
