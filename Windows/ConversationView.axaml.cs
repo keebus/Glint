@@ -13,17 +13,6 @@ public partial class ConversationView : UserControl
     internal event Action<PromptSubmission>? ContinueSubmitted;
     public event Action? Dismissed;
 
-    private static readonly MarkdownStyle TranscriptStyle = new()
-    {
-        FontSize = 16.875,
-        Foreground = Brush.Parse("#ECF6FC"),
-        Muted = Brush.Parse("#A1B4C7"),
-        UserForeground = Brush.Parse("#92EEFA"),
-        CodeForeground = Brush.Parse("#F0D19E"),
-        CodeBackground = Brush.Parse("#182631"),
-        LinkForeground = Brush.Parse("#92EEFA"),
-    };
-
     private string? _title;
     private readonly EffortMarker _effort;
     private readonly ComposerAttachments _attachments;
@@ -50,12 +39,10 @@ public partial class ConversationView : UserControl
         };
         _statusLine = new TextBlock
         {
-            FontSize = 14.375,
-            FontStyle = FontStyle.Italic,
-            Foreground = Brush.Parse("#A1B4C7"),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 0),
         };
+        SessionText.StyleStatus(_statusLine);
     }
 
     internal void Present(string prompt, IReadOnlyList<TranscriptExchange> transcript)
@@ -182,7 +169,7 @@ public partial class ConversationView : UserControl
 
     private static StackPanel BuildPrompt(string prompt) => new()
     {
-        Children = { MarkdownRenderer.Render($"❯ {prompt}", TranscriptStyle) },
+        Children = { MarkdownRenderer.Render($"❯ {prompt}", SessionText.Transcript) },
     };
 
     private static void TightenPromptSpacing(StackPanel exchange)
@@ -196,7 +183,7 @@ public partial class ConversationView : UserControl
 
     private static StackPanel BuildResponse(string response, bool followsActivity)
     {
-        var body = MarkdownRenderer.Render(response, TranscriptStyle);
+        var body = MarkdownRenderer.Render(response, SessionText.Transcript);
         if (followsActivity && body.Children.FirstOrDefault() is { } first)
         {
             var margin = first.Margin;

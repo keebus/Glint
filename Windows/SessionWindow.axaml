@@ -56,7 +56,7 @@
     <Grid ClipToBounds="True">
       <Rectangle x:Name="FocusGlare" Height="10.64" VerticalAlignment="Top" Opacity="0"
                  RenderTransformOrigin="50%,0%"
-                 IsVisible="{Binding $parent[Window].IsActive}" IsHitTestVisible="False">
+                 IsVisible="False" IsHitTestVisible="False">
         <Rectangle.RenderTransform>
           <ScaleTransform ScaleX="2.25" ScaleY="2.25"/>
         </Rectangle.RenderTransform>
@@ -76,6 +76,35 @@
           </LinearGradientBrush>
         </Rectangle.OpacityMask>
       </Rectangle>
+      <Panel x:Name="ProcessingGlows" IsVisible="False" IsHitTestVisible="False">
+        <Rectangle x:Name="CyanGlow">
+          <Rectangle.Fill>
+            <RadialGradientBrush RadiusX="42%" RadiusY="105%">
+              <GradientStop Offset="0" Color="#5A36CCEA"/>
+              <GradientStop Offset="0.45" Color="#2736CCEA"/>
+              <GradientStop Offset="1" Color="#0036CCEA"/>
+            </RadialGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle x:Name="VioletGlow">
+          <Rectangle.Fill>
+            <RadialGradientBrush RadiusX="46%" RadiusY="115%">
+              <GradientStop Offset="0" Color="#676F62F0"/>
+              <GradientStop Offset="0.45" Color="#2C6F62F0"/>
+              <GradientStop Offset="1" Color="#006F62F0"/>
+            </RadialGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle x:Name="RoseGlow">
+          <Rectangle.Fill>
+            <RadialGradientBrush RadiusX="34%" RadiusY="100%">
+              <GradientStop Offset="0" Color="#52D75E9F"/>
+              <GradientStop Offset="0.45" Color="#20D75E9F"/>
+              <GradientStop Offset="1" Color="#00D75E9F"/>
+            </RadialGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+      </Panel>
       <views:PromptView x:Name="PromptPane" IsVisible="False"/>
       <views:RunView x:Name="ProgressPane" IsVisible="False"/>
       <views:RunView x:Name="SummaryPane" IsVisible="False"/>

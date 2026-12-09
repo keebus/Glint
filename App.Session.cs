@@ -34,6 +34,7 @@ public partial class App
 
         public bool IsExpanded { get; private set; }
         public bool IsPromptOpen => _window.IsPromptOpen;
+        private bool IsSummarizing => _replyToSummarize is not null || _summaryRequest is not null;
 
         public Session(App app, ModelConnection connection, IReadOnlyList<ToolSpec> tools,
             string workdir, SessionLog? debugLog, Func<SessionLog, string> getLogPath)
@@ -156,14 +157,15 @@ public partial class App
             _app.SetCompactSession(this);
             IsExpanded = false;
             _restoreDockedConversation = _run is null;
-            _window.DockConversation(_summary.Text, _summary.Label, running: _run is not null);
+            _window.DockConversation(_summary.Text, _summary.Label, running: _run is not null,
+                summarizing: IsSummarizing);
             if (_run is null) StartReplySummary();
         }
 
         private void ReportSummary(string text, string label)
         {
             _summary = (text, label);
-            if (!IsExpanded) _window.ShowSummary(text, label);
+            if (!IsExpanded) _window.ShowSummary(text, label, summarizing: IsSummarizing);
         }
 
         private void ClearSummaryRequest()

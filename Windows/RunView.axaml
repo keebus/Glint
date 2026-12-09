@@ -1,40 +1,25 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Glint.Windows.RunView">
-  <Grid Margin="18,14" ColumnDefinitions="Auto,*" ColumnSpacing="14">
-    <Border Classes="signalTile" Width="36" Height="36" VerticalAlignment="Top">
-      <Grid>
-        <Panel x:Name="ActivitySignal" Width="22" Height="22">
-          <Ellipse x:Name="Halo" Width="20" Height="20" Stroke="#76DFEE" StrokeThickness="1"/>
-          <Ellipse Width="6" Height="6" Fill="#92EEFA"/>
-        </Panel>
-        <TextBlock x:Name="ReadySignal" Text="✓" FontSize="18" Foreground="#99E2C4"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="False"/>
-      </Grid>
-    </Border>
-
-    <Grid Grid.Column="1" VerticalAlignment="Center">
-      <StackPanel x:Name="ProgressBody" Spacing="6">
-        <TextBlock x:Name="StatusLine" FontSize="16.25" FontWeight="SemiBold"
-                   Foreground="#ECF6FC" TextTrimming="CharacterEllipsis">
-          <TextBlock.Transitions>
-            <Transitions>
-              <DoubleTransition Property="Opacity" Duration="0:0:0.10"/>
-            </Transitions>
-          </TextBlock.Transitions>
-        </TextBlock>
-        <TextBlock x:Name="StreamText" Height="43" FontSize="14.375" LineHeight="18"
-                   Foreground="#A1B4C7" TextWrapping="Wrap" MaxLines="2"
-                   TextTrimming="CharacterEllipsis"/>
+  <Grid Margin="18,14">
+    <StackPanel x:Name="ProgressBody" Spacing="6">
+      <TextBlock x:Name="StatusLine" TextTrimming="CharacterEllipsis">
+        <TextBlock.Transitions>
+          <Transitions>
+            <DoubleTransition Property="Opacity" Duration="0:0:0.10"/>
+          </Transitions>
+        </TextBlock.Transitions>
+      </TextBlock>
+      <TextBlock x:Name="StreamText" IsVisible="False" TextWrapping="Wrap"
+                 MaxLines="2" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <ScrollViewer x:Name="SummaryBody" IsVisible="False" VerticalAlignment="Center" MaxHeight="160"
+                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="6">
+        <TextBlock x:Name="SummaryLabel" Foreground="#99E2C4" FontSize="13.125"
+                   FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+        <StackPanel x:Name="SummaryHost"/>
       </StackPanel>
-      <ScrollViewer x:Name="SummaryBody" IsVisible="False" MaxHeight="160"
-                    HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="6">
-          <TextBlock x:Name="SummaryLabel" Foreground="#99E2C4" FontSize="13.125"
-                     FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-          <StackPanel x:Name="SummaryHost"/>
-        </StackPanel>
-      </ScrollViewer>
-    </Grid>
+    </ScrollViewer>
   </Grid>
 </UserControl>

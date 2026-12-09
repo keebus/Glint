@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -19,17 +20,19 @@ public partial class SessionWindow : Window
     private const double ConversationHeight = 620;
     internal const int SurfaceCornerRadius = 16;
     private const int TopInset = 32;
+    private const double ViewMotionMilliseconds = 340;
+    private const double CompactResizeMilliseconds = 160;
     private const double SwapPoint = 0.30;
     private const double GlareFadeSeconds = 0.5;
     private const double GlareHueCycleSeconds = 12.0;
+    private const double GlowCycleSeconds = 9.0;
 
     private readonly Dictionary<View, Control> _panes;
     private readonly DispatcherTimer _motion = new() { Interval = TimeSpan.FromMilliseconds(16) };
-    private readonly DispatcherTimer _pulse = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly DispatcherTimer _glare = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly DispatcherTimer _modelNotice = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Stopwatch _motionClock = new();
-    private readonly Stopwatch _pulseClock = new();
+    private readonly Stopwatch _fadeClock = new();
     private readonly Stopwatch _glareClock = new();
     private readonly GradientStop[] _glareStops;
     private readonly HslColor[] _glareBaseHsl;
@@ -43,12 +46,14 @@ public partial class SessionWindow : Window
     private double _startHeight;
     private double _endHeight;
     private double _startOpacity;
+    private double _motionMilliseconds;
     private Size? _conversationSurfaceSize;
     private bool _animate;
     private bool _closing;
     private bool _showingWarning;
+    private bool _summarizing;
     private bool _shadowUpdateQueued;
-    private bool _promptResizeQueued;
+    private bool _compactResizeQueued;
     private string _status = "";
     private TaskCompletionSource<bool>? _providerConfirmation;
     private PointerPressedEventArgs? _headerPress;
@@ -83,7 +88,8 @@ public partial class SessionWindow : Window
         {
             if (_target == View.Prompt) Submitted?.Invoke(prompt);
         };
-        PromptPane.ContentSizeChanged += QueuePromptResize;
+        PromptPane.ContentSizeChanged += () => QueueCompactResize(View.Prompt);
+        ProgressPane.ContentSizeChanged += () => QueueCompactResize(View.Progress);
         ConversationPane.ContinueSubmitted += prompt => ContinueSubmitted?.Invoke(prompt);
         ConversationPane.Dismissed += Close;
         SummaryPane.SetSummaryMode(true);
@@ -92,6 +98,7 @@ public partial class SessionWindow : Window
         {
             if (e.Property == IsActiveProperty || e.Property == IsPointerOverProperty)
                 ConversationPane.SetComposerVisible(IsActive || IsPointerOver);
+            if (e.Property == IsActiveProperty) UpdateGlare();
         };
 
         Opened += (_, _) =>
@@ -99,21 +106,16 @@ public partial class SessionWindow : Window
             this.ExcludeFromCapture();
             QueueShadowUpdate();
         };
-        Activated += (_, _) =>
-        {
-            QueueShadowUpdate();
-            StartGlare();
-        };
+        Activated += (_, _) => QueueShadowUpdate();
         PositionChanged += (_, _) => QueueShadowUpdate();
         SizeChanged += (_, _) => QueueShadowUpdate();
         ScalingChanged += (_, _) =>
         {
             QueueShadowUpdate();
-            QueuePromptResize();
+            QueueCompactResize(_target);
         };
         Deactivated += (_, _) =>
         {
-            _glare.Stop();
             if (IsPromptOpen && !PromptPane.IsPickingFiles) Close();
         };
         Closing += (_, _) => _closing = true;
@@ -122,7 +124,7 @@ public partial class SessionWindow : Window
             _motion.Stop();
             _glare.Stop();
             _modelNotice.Stop();
-            StopPulse();
+            ProgressPane.AnimateStatus(false);
             _shadow.Dispose();
             _providerConfirmation?.TrySetResult(false);
             _providerConfirmation = null;
@@ -161,8 +163,7 @@ public partial class SessionWindow : Window
         };
 
         _motion.Tick += (_, _) => AnimateFrame();
-        _pulse.Tick += (_, _) => ProgressPane.Pulse(_pulseClock.Elapsed.TotalSeconds);
-        _glare.Tick += (_, _) => AnimateGlare();
+        _glare.Tick += (_, _) => AnimateGlare(_glareClock.Elapsed.TotalSeconds);
         _modelNotice.Tick += (_, _) => SetModelNotice(null);
     }
 
@@ -220,9 +221,10 @@ public partial class SessionWindow : Window
         else ProgressPane.SetStream("");
     }
 
-    public void ShowSummary(string summary, string label, bool warning = false)
+    public void ShowSummary(string summary, string label, bool warning = false, bool summarizing = false)
     {
         _showingWarning = warning;
+        _summarizing = summarizing;
         SummaryPane.ShowSummary(summary, label);
         ShowView(View.Summary);
     }
@@ -237,12 +239,12 @@ public partial class SessionWindow : Window
 
     public void RestoreConversation() => ShowView(View.Conversation);
 
-    public void DockConversation(string summary, string label, bool running)
+    public void DockConversation(string summary, string label, bool running, bool summarizing)
     {
         _conversationSurfaceSize = Surface.Bounds.Size;
         if (!running)
         {
-            ShowSummary(summary, label);
+            ShowSummary(summary, label, summarizing: summarizing);
             return;
         }
 
@@ -335,21 +337,28 @@ public partial class SessionWindow : Window
         if (message is not null) _modelNotice.Start();
     }
 
-    private void QueuePromptResize()
+    private void QueueCompactResize(View view)
     {
-        if (_promptResizeQueued || !IsPromptOpen) return;
-        _promptResizeQueued = true;
+        if (_closing || !IsVisible || view != _target || view == View.Conversation || _compactResizeQueued)
+            return;
+
+        _compactResizeQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
-            _promptResizeQueued = false;
-            if (!IsPromptOpen || _shown != View.Prompt) return;
-            var area = Screens.ScreenFromWindow(this)?.WorkingArea ?? GetDefaultWorkArea();
-            var scale = PositionScale;
-            var height = GetViewHeight(View.Prompt, Width, area.Height / scale);
+            _compactResizeQueued = false;
+            if (_closing || !IsVisible || _target == View.Conversation) return;
+
+            var area = Screens.ScreenFromPoint(_endPosition)?.WorkingArea ?? GetDefaultWorkArea();
+            double scale = GetPositionScale(area);
+            double height = GetViewHeight(_target, Width, area.Height / scale);
             if (height == _endHeight) return;
-            // Grow around the work area's center while leaving the editor focused.
-            _startHeight = _endHeight = Height = height;
-            _startPosition = _endPosition = Position = GetViewPosition(View.Prompt, area, scale);
+
+            _endHeight = height;
+            if (_target != View.ProviderStart)
+                _endPosition = GetViewPosition(_target, area, scale);
+
+            // Retarget from the current frame while the pane's fade continues.
+            StartMotion(CompactResizeMilliseconds);
         }, DispatcherPriority.Render);
     }
 
@@ -392,34 +401,25 @@ public partial class SessionWindow : Window
     private void ShowView(View view)
     {
         _headerPress = null;
+        var previousTarget = _target;
         bool alreadyVisible = IsVisible;
         bool keepPosition = alreadyVisible && view == View.ProviderStart && _target == View.Conversation;
         bool returningToConversation = alreadyVisible && view == View.Conversation && _target == View.ProviderStart;
         if (keepPosition) _conversationSurfaceSize = Surface.Bounds.Size;
 
         EndResizeDrag();
-        _motion.Stop();
-        StopPulse();
         _target = view;
+        if (previousTarget == View.Progress && view != View.Progress)
+            ProgressPane.AnimateStatus(false);
         var screen = keepPosition || returningToConversation ? Screens.ScreenFromWindow(this) : null;
         if (!OperatingSystem.IsWindows()) screen ??= Screens.Primary;
         var area = screen?.WorkingArea ?? GetDefaultWorkArea();
-        double scale = OperatingSystem.IsWindows()
-            ? NativeMethods.GetMonitorDpi(area.X + area.Width / 2, area.Y + area.Height / 2) / 96.0
-            : screen?.Scaling ?? RenderScaling;
+        double scale = GetPositionScale(area);
         double preferredWidth = (keepPosition || view == View.Conversation)
             ? _conversationSurfaceSize?.Width ?? SessionWidth
             : SessionWidth;
-        double width = Math.Min(preferredWidth, area.Width / scale);
-        double availableHeight = area.Height / scale;
-        if (view == View.Summary)
-        {
-            var desiredSize = MeasurePane(SummaryPane, width, availableHeight);
-            width = Math.Min(Math.Ceiling(desiredSize.Width), width);
-        }
-
-        Width = width;
-        _endHeight = GetViewHeight(view, width, availableHeight);
+        Width = Math.Min(preferredWidth, area.Width / scale);
+        _endHeight = GetViewHeight(view, Width, area.Height / scale);
         _endPosition = GetViewPosition(view, area, scale);
 
         if (keepPosition)
@@ -452,15 +452,25 @@ public partial class SessionWindow : Window
             Focus();
         }
 
+        UpdateGlare();
+        if (_animate && (!alreadyVisible || previousTarget != view))
+        {
+            _startOpacity = _panes[_shown].Opacity;
+            _fadeClock.Restart();
+        }
+        StartMotion(previousTarget == view && alreadyVisible ? CompactResizeMilliseconds : ViewMotionMilliseconds);
+    }
+
+    private void StartMotion(double milliseconds)
+    {
         if (!_animate)
         {
             FinishMotion();
             return;
         }
-
         _startPosition = Position;
         _startHeight = Height;
-        _startOpacity = _panes[_shown].Opacity;
+        _motionMilliseconds = milliseconds;
         _motionClock.Restart();
         _motion.Start();
     }
@@ -469,18 +479,13 @@ public partial class SessionWindow : Window
     {
         if (view == View.Conversation)
             return Math.Min(_conversationSurfaceSize?.Height ?? ConversationHeight, availableHeight);
-        var desiredSize = MeasurePane(_panes[view], surfaceWidth, availableHeight);
-        return Math.Min(Math.Ceiling(desiredSize.Height), availableHeight);
-    }
-
-    private static Size MeasurePane(Control pane, double availableWidth, double availableHeight)
-    {
+        var pane = _panes[view];
         bool wasVisible = pane.IsVisible;
         pane.IsVisible = true;
-        pane.Measure(new Size(availableWidth, availableHeight));
-        var desiredSize = pane.DesiredSize;
+        pane.Measure(new Size(surfaceWidth, availableHeight));
+        double height = pane.DesiredSize.Height;
         pane.IsVisible = wasVisible;
-        return desiredSize;
+        return Math.Min(height, availableHeight);
     }
 
     private PixelPoint GetViewPosition(View view, PixelRect area, double scale)
@@ -496,35 +501,41 @@ public partial class SessionWindow : Window
 
     private void AnimateFrame()
     {
-        double t = Math.Min(1, _motionClock.Elapsed.TotalMilliseconds / 340);
+        double t = Math.Min(1, _motionClock.Elapsed.TotalMilliseconds / _motionMilliseconds);
         double eased = 1 - Math.Pow(1 - t, 3);
         Position = new PixelPoint(
             (int)Math.Round(Lerp(_startPosition.X, _endPosition.X, eased)),
             (int)Math.Round(Lerp(_startPosition.Y, _endPosition.Y, eased)));
         Height = Lerp(_startHeight, _endHeight, eased);
 
+        if (_fadeClock.IsRunning) AnimateFade();
+        if (t >= 1 && !_fadeClock.IsRunning) FinishMotion();
+    }
+
+    private void AnimateFade()
+    {
+        double t = _fadeClock.Elapsed.TotalMilliseconds / ViewMotionMilliseconds;
         if (_shown != _target && t < SwapPoint)
         {
             _panes[_shown].Opacity = _startOpacity * (1 - t / SwapPoint);
+            return;
         }
-        else
+        if (_shown != _target)
         {
-            if (_shown != _target)
-            {
-                SwapView();
-                _startOpacity = 0;
-                FocusView();
-            }
-            double fade = Math.Clamp((t - SwapPoint) / 0.45, 0, 1);
-            _panes[_shown].Opacity = Lerp(_startOpacity, 1, fade);
+            SwapView();
+            _startOpacity = 0;
+            FocusView();
         }
-
-        if (t >= 1) FinishMotion();
+        double fade = Math.Clamp((t - SwapPoint) / 0.45, 0, 1);
+        _panes[_shown].Opacity = Lerp(_startOpacity, 1, fade);
+        if (fade >= 1) _fadeClock.Reset();
     }
 
     private void FinishMotion()
     {
         _motion.Stop();
+        _motionClock.Reset();
+        _fadeClock.Reset();
         Position = _endPosition;
         Height = _endHeight;
         if (_shown != _target)
@@ -534,12 +545,7 @@ public partial class SessionWindow : Window
         }
         _panes[_shown].Opacity = 1;
         _panes[_shown].IsHitTestVisible = true;
-        if (_shown == View.Progress && _animate)
-        {
-            ProgressPane.AnimateStatus(true);
-            _pulseClock.Restart();
-            _pulse.Start();
-        }
+        if (_shown == View.Progress) ProgressPane.AnimateStatus(_animate);
     }
 
     private void SwapView()
@@ -550,6 +556,7 @@ public partial class SessionWindow : Window
         _panes[_shown].Opacity = 0;
         _panes[_shown].IsVisible = true;
         _panes[_shown].IsHitTestVisible = true;
+        UpdateGlare();
     }
 
     private void FocusView()
@@ -565,27 +572,45 @@ public partial class SessionWindow : Window
         }, DispatcherPriority.Loaded);
     }
 
-    private void StopPulse()
+    private void UpdateGlare()
     {
-        _pulse.Stop();
-        ProgressPane.AnimateStatus(false);
-        ProgressPane.Pulse(0);
-    }
+        bool compactCard = _shown is View.Progress or View.Summary;
+        bool processing = compactCard && (_target == View.Progress || (_target == View.Summary && _summarizing));
+        bool focus = IsActive && !compactCard && _target is not (View.Progress or View.Summary);
+        if (ProcessingGlows.IsVisible == processing && FocusGlare.IsVisible == focus) return;
 
-    private void StartGlare()
-    {
+        ProcessingGlows.IsVisible = processing;
+        FocusGlare.IsVisible = focus;
+        _glare.Stop();
+        if (!processing && !focus) return;
+
         _glareClock.Restart();
-        ApplyGlare(0);
-        FocusGlare.Opacity = _animate ? 0 : 1;
+        AnimateGlare(_animate ? 0 : GlareFadeSeconds);
         if (_animate) _glare.Start();
-        else _glare.Stop();
     }
 
-    private void AnimateGlare()
+    private void AnimateGlare(double seconds)
     {
-        double seconds = _glareClock.Elapsed.TotalSeconds;
-        FocusGlare.Opacity = Math.Min(1, seconds / GlareFadeSeconds);
-        ApplyGlare(360.0 * seconds / GlareHueCycleSeconds % 360.0);
+        double opacity = Math.Min(1, seconds / GlareFadeSeconds);
+        if (ProcessingGlows.IsVisible)
+        {
+            double phase = seconds * Math.Tau / GlowCycleSeconds;
+            ProcessingGlows.Opacity = opacity;
+            PositionGlow(CyanGlow, 0.22 + 0.17 * Math.Sin(phase), 0.06, 0.84 + 0.16 * Math.Cos(phase));
+            PositionGlow(VioletGlow, 0.58 + 0.21 * Math.Cos(phase), 0.94, 0.83 + 0.17 * Math.Sin(phase));
+            PositionGlow(RoseGlow, 0.86 + 0.12 * Math.Sin(phase + 2), 0.12, 0.78 + 0.22 * Math.Cos(phase + 2));
+            return;
+        }
+
+        FocusGlare.Opacity = opacity;
+        ApplyGlare(_animate ? 360.0 * seconds / GlareHueCycleSeconds % 360.0 : 0);
+    }
+
+    private static void PositionGlow(Rectangle glow, double x, double y, double opacity)
+    {
+        var fill = (RadialGradientBrush)glow.Fill!;
+        fill.Center = fill.GradientOrigin = new RelativePoint(x, y, RelativeUnit.Relative);
+        glow.Opacity = opacity;
     }
 
     /// <summary>Rotates the glare's hue <paramref name="hueShift"/> degrees around the color
@@ -615,6 +640,10 @@ public partial class SessionWindow : Window
     private PixelRect GetDefaultWorkArea() => OperatingSystem.IsWindows()
         ? NativeMethods.GetWorkArea()
         : Screens.Primary?.WorkingArea ?? new PixelRect(0, 0, 1024, 768);
+
+    private static double GetPositionScale(PixelRect area) => OperatingSystem.IsWindows()
+        ? NativeMethods.GetMonitorDpi(area.X + area.Width / 2, area.Y + area.Height / 2) / 96.0
+        : 1;
 
     // Avalonia's macOS backend reports window and screen positions in logical points.
     private double PositionScale => OperatingSystem.IsWindows() ? RenderScaling : 1;

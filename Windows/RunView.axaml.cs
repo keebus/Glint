@@ -1,6 +1,8 @@
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace Glint.Windows;
 
@@ -20,9 +22,14 @@ public partial class RunView : UserControl
     private string _nextStatus = "";
     private bool _animateStatus;
 
+    internal event Action? ContentSizeChanged;
+
     public RunView()
     {
         InitializeComponent();
+        SessionText.StyleStatus(StatusLine);
+        StreamText.FontSize = SessionText.Transcript.FontSize;
+        StreamText.Foreground = SessionText.Transcript.Foreground;
         _statusFade.Tick += (_, _) => FinishStatusFade();
     }
 
@@ -30,7 +37,7 @@ public partial class RunView : UserControl
     {
         _nextStatus = status;
         FinishStatusFade();
-        StreamText.Text = "";
+        SetStream("");
     }
 
     public void SetStatus(string status)
@@ -57,14 +64,23 @@ public partial class RunView : UserControl
     private void FinishStatusFade()
     {
         _statusFade.Stop();
-        StatusLine.Text = _nextStatus;
+        if (StatusLine.Text != _nextStatus)
+        {
+            StatusLine.Text = _nextStatus;
+            ContentSizeChanged?.Invoke();
+        }
         StatusLine.Opacity = 1;
     }
 
-    public void SetStream(string stream) => StreamText.Text = stream;
+    public void SetStream(string stream)
+    {
+        stream = stream.TrimEnd();
+        if (StreamText.Text == stream) return;
 
-    public void Pulse(double seconds) =>
-        Halo.Opacity = 0.35 + 0.55 * (1 + Math.Sin(seconds * 4)) / 2;
+        StreamText.Text = stream;
+        StreamText.IsVisible = stream.Length > 0;
+        ContentSizeChanged?.Invoke();
+    }
 
     public void ShowSummary(string text, string label)
     {
@@ -72,11 +88,18 @@ public partial class RunView : UserControl
         SummaryLabel.Text = label;
         SummaryHost.Children.Add(MarkdownRenderer.Render(text, SummaryStyle));
         SummaryBody.Offset = default;
+
+        // The window measures the card before the next layout pass propagates the new content size.
+        foreach (var control in SummaryHost.GetVisualAncestors().OfType<Layoutable>())
+        {
+            control.InvalidateMeasure();
+            if (control == this) break;
+        }
     }
 
     public void SetSummaryMode(bool summary)
     {
-        ProgressBody.IsVisible = ActivitySignal.IsVisible = !summary;
-        SummaryBody.IsVisible = ReadySignal.IsVisible = summary;
+        ProgressBody.IsVisible = !summary;
+        SummaryBody.IsVisible = summary;
     }
 }
