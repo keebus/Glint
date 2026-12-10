@@ -26,6 +26,11 @@
   <Application.Styles>
     <FluentTheme />
 
+    <Style Selector="Button">
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+
     <Style Selector=":is(TextBlock)[TextWrapping=Wrap]">
       <Setter Property="LineSpacing" Value="3"/>
     </Style>

@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Glint.Windows.RunView">
-  <Grid Margin="18,14">
+  <Grid x:Name="CardLayout" Margin="18,14">
     <StackPanel x:Name="ProgressBody" Spacing="6">
       <TextBlock x:Name="StatusLine" TextTrimming="CharacterEllipsis">
         <TextBlock.Transitions>
@@ -15,7 +15,7 @@
     </StackPanel>
     <ScrollViewer x:Name="SummaryBody" IsVisible="False" VerticalAlignment="Center" MaxHeight="160"
                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-      <StackPanel Spacing="6">
+      <StackPanel x:Name="SummaryContent" Spacing="6">
         <TextBlock x:Name="SummaryLabel" Foreground="#99E2C4" FontSize="13.125"
                    FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"/>
         <StackPanel x:Name="SummaryHost"/>

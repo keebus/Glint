@@ -51,7 +51,7 @@ public partial class App
             };
             _runner.StatusChanged += status => PostRunUpdate(() => _window.SetStatus(status));
             _runner.DeltaText += delta => PostRunUpdate(() => _window.AppendStream(delta));
-            _runner.StreamReset += () => PostRunUpdate(_window.ClearStream);
+            _runner.IntermediateReply += RecordIntermediateReply;
             _runner.ToolActivityChanged += RecordActivity;
 
             _window.Submitted += Submit;
@@ -229,6 +229,13 @@ public partial class App
             if (IsExpanded) _window.RefreshActivity();
         }
 
+        private void RecordIntermediateReply(string text)
+        {
+            if (_closed || _resetPending || _runActivity is not { } activity) return;
+            activity.RecordUpdate(text);
+            PostRunUpdate(() => _window.ClearStream(activity));
+        }
+
         private async Task BeforeComputerUseAsync(CancellationToken ct)
         {
             if (!_hasComputer)
@@ -305,9 +312,17 @@ public partial class App
                 var label = Strings.Summarize(runPrompt.ReplaceLineEndings(" "), 64);
                 if (command is null)
                 {
-                    _replyToSummarize = (connection.Client, modelPrompt, final);
-                    ReportSummary("Summarizing reply…", label);
-                    if (!IsExpanded) StartReplySummary();
+                    var compactReply = SummaryWithLogPath(final);
+                    if (_window.SummaryFits(compactReply, label))
+                        ReportSummary(compactReply, label);
+                    else if (compactReply != final && _window.SummaryFits(final, label))
+                        ReportSummary(final, label);
+                    else
+                    {
+                        _replyToSummarize = (connection.Client, modelPrompt, final);
+                        ReportSummary("Summarizing reply…", label);
+                        if (!IsExpanded) StartReplySummary();
+                    }
                 }
                 else
                 {
@@ -384,6 +399,7 @@ public partial class App
 
         private void AppendExchange(string prompt, string response, TurnStats? stats, RunActivity activity)
         {
+            if (activity.Entries.Any(entry => entry is AssistantUpdate)) activity.IsExpanded = false;
             if (_debugLogPath is not null && !_debugNoteShown)
             {
                 _debugNoteShown = true;

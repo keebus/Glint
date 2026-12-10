@@ -11,13 +11,15 @@ internal sealed class ActivityView : Expander
     private static readonly IBrush Success = Brush.Parse("#82CDB1");
     private static readonly IBrush Warning = Brush.Parse("#F6BAA7");
     private readonly RunActivity _activity;
+    private readonly bool _showUpdates;
     private readonly StackPanel _rows = new() { Spacing = 8 };
 
     protected override Type StyleKeyOverride => typeof(Expander);
 
-    public ActivityView(RunActivity activity)
+    public ActivityView(RunActivity activity, bool showUpdates = true)
     {
         _activity = activity;
+        _showUpdates = showUpdates;
         Classes.Add("runActivity");
         IsExpanded = activity.IsExpanded;
         Content = new Border
@@ -39,14 +41,17 @@ internal sealed class ActivityView : Expander
 
     public void Refresh()
     {
-        int count = _activity.Steps.Count;
-        IsVisible = count > 0;
-        if (count == 0) return;
-        string title = count == 1 ? "1 action" : $"{count} actions";
-        int failed = _activity.Steps.Count(step => step.State == ToolActivityState.Failed);
+        var steps = _activity.Entries.OfType<ToolActivity>().ToArray();
+        int updates = _showUpdates ? _activity.Entries.Count(entry => entry is AssistantUpdate) : 0;
+        IsVisible = steps.Length + updates > 0;
+        if (!IsVisible) return;
+        var title = steps.Length == 1 ? "1 action" : $"{steps.Length} actions";
+        if (updates > 0) title += updates == 1 ? " · 1 update" : $" · {updates} updates";
+        int failed = steps.Count(step => step.State == ToolActivityState.Failed);
         if (failed > 0) title += $" · {failed} failed";
-        if (_activity.Steps[^1].State == ToolActivityState.Running) title += " · In progress";
-        if (_activity.Steps[^1].State == ToolActivityState.Interrupted) title += " · Interrupted";
+        var lastState = steps.LastOrDefault()?.State;
+        if (lastState == ToolActivityState.Running) title += " · In progress";
+        if (lastState == ToolActivityState.Interrupted) title += " · Interrupted";
         Header = title;
         if (IsExpanded) RenderRows();
     }
@@ -54,8 +59,15 @@ internal sealed class ActivityView : Expander
     private void RenderRows()
     {
         _rows.Children.Clear();
-        foreach (var step in _activity.Steps)
+        foreach (var entry in _activity.Entries)
         {
+            if (entry is AssistantUpdate update)
+            {
+                if (_showUpdates) _rows.Children.Add(MarkdownRenderer.Render(update.Text, SessionText.Transcript));
+                continue;
+            }
+            if (entry is not ToolActivity step) continue;
+
             var (mark, color, status) = step.State switch
             {
                 ToolActivityState.Completed => ("✓", Success, "Completed"),

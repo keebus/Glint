@@ -55,6 +55,7 @@ public partial class SessionWindow : Window
     private bool _shadowUpdateQueued;
     private bool _compactResizeQueued;
     private string _status = "";
+    private string _lastProgressUpdate = "";
     private TaskCompletionSource<bool>? _providerConfirmation;
     private PointerPressedEventArgs? _headerPress;
 
@@ -177,6 +178,7 @@ public partial class SessionWindow : Window
     {
         _status = status;
         _stream.Clear();
+        _lastProgressUpdate = "";
 
         if (continuation)
         {
@@ -207,6 +209,12 @@ public partial class SessionWindow : Window
 
     private void UpdateProgressStream()
     {
+        if (_stream.Length == 0)
+        {
+            ProgressPane.SetStream(_lastProgressUpdate);
+            return;
+        }
+
         const int previewLength = 200;
         int start = Math.Max(0, _stream.Length - previewLength);
         if (start > 0 && char.IsLowSurrogate(_stream[start])) start++;
@@ -214,11 +222,20 @@ public partial class SessionWindow : Window
         ProgressPane.SetStream(start > 0 ? "…" + preview : preview);
     }
 
-    public void ClearStream()
+    internal void ClearStream(RunActivity activity)
     {
         _stream.Clear();
-        if (_target == View.Conversation) ConversationPane.ClearStream();
-        else ProgressPane.SetStream("");
+        _lastProgressUpdate = Strings.Excerpt(activity.Entries.OfType<AssistantUpdate>().LastOrDefault()?.Text ?? "", 200);
+        if (_target == View.Conversation) ConversationPane.ClearStream(activity);
+        else UpdateProgressStream();
+    }
+
+    internal bool SummaryFits(string text, string label)
+    {
+        var area = GetDefaultWorkArea();
+        var scale = GetPositionScale(area);
+        return SummaryPane.SummaryFits(text, label,
+            new Size(Math.Min(SessionWidth, area.Width / scale), area.Height / scale));
     }
 
     public void ShowSummary(string summary, string label, bool warning = false, bool summarizing = false)

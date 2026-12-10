@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -95,6 +96,19 @@ public partial class RunView : UserControl
             control.InvalidateMeasure();
             if (control == this) break;
         }
+    }
+
+    internal bool SummaryFits(string text, string label, Size cardSize)
+    {
+        ShowSummary(text, label);
+        var margin = CardLayout.Margin;
+        var width = cardSize.Width - margin.Left - margin.Right;
+        var height = Math.Min(SummaryBody.MaxHeight, cardSize.Height - margin.Top - margin.Bottom);
+        if (width <= 0 || height <= 0) return false;
+
+        // Measure the content at the card's width without the scroll viewport's height cap.
+        SummaryContent.Measure(new Size(width, double.PositiveInfinity));
+        return SummaryContent.DesiredSize.Height <= height;
     }
 
     public void SetSummaryMode(bool summary)

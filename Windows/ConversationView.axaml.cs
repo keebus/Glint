@@ -18,6 +18,7 @@ public partial class ConversationView : UserControl
     private readonly ComposerAttachments _attachments;
     private readonly TextBlock _statusLine;
     private readonly ContentControl _liveResponse = new();
+    private readonly StackPanel _liveUpdates = new();
 
     private IReadOnlyList<TranscriptExchange> _transcript = [];
     private int _renderedExchanges;
@@ -66,7 +67,7 @@ public partial class ConversationView : UserControl
         {
             var exchange = transcript[_renderedExchanges];
             var panel = BuildPrompt(exchange.Prompt);
-            bool hasActivity = exchange.Activity.Steps.Count > 0;
+            bool hasActivity = exchange.Activity.Entries.Count > 0;
             if (hasActivity)
             {
                 TightenPromptSpacing(panel);
@@ -104,9 +105,11 @@ public partial class ConversationView : UserControl
         _livePrompt = prompt;
         _stream = stream;
         _liveExchange = BuildPrompt(prompt);
-        _liveActivity = new ActivityView(activity);
+        _liveActivity = new ActivityView(activity, showUpdates: false);
         if (_liveActivity.IsVisible) TightenPromptSpacing(_liveExchange);
         _liveExchange.Children.Add(_liveActivity);
+        _liveExchange.Children.Add(_liveUpdates);
+        AppendLiveUpdates(activity);
         _liveExchange.Children.Add(_liveResponse);
         _liveExchange.Children.Add(_statusLine);
         _statusLine.Text = status;
@@ -134,10 +137,17 @@ public partial class ConversationView : UserControl
         QueueRender();
     }
 
-    public void ClearStream()
+    internal void ClearStream(RunActivity activity)
     {
         _stream = "";
+        AppendLiveUpdates(activity);
         RenderStream();
+    }
+
+    private void AppendLiveUpdates(RunActivity activity)
+    {
+        foreach (var update in activity.Entries.OfType<AssistantUpdate>().Skip(_liveUpdates.Children.Count))
+            _liveUpdates.Children.Add(MarkdownRenderer.Render(update.Text, SessionText.Transcript));
     }
 
     internal void RefreshActivity()
@@ -164,6 +174,7 @@ public partial class ConversationView : UserControl
         _liveActivity = null;
         _livePrompt = null;
         _stream = "";
+        _liveUpdates.Children.Clear();
         _liveResponse.Content = null;
     }
 

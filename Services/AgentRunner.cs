@@ -47,6 +47,7 @@ public sealed class AgentRunner
     public event Action<string>? StatusChanged;
     public event Action<string>? DeltaText;
     public event Action? StreamReset;
+    internal event Action<string>? IntermediateReply;
     internal event Action<ToolActivity>? ToolActivityChanged;
 
     /// <summary>
@@ -149,6 +150,8 @@ public sealed class AgentRunner
                     if (!string.IsNullOrWhiteSpace(final)) LastResponseStats = turn.Stats;
                     break;
                 }
+
+                IntermediateReply?.Invoke(turn.Content);
 
                 // Stuck detection: the exact same turn (same calls, same args)
                 // three times in a row means the model is looping — stop before
