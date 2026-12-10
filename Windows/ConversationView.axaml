@@ -88,17 +88,36 @@
       <Border Grid.Row="1" Background="{StaticResource SessionSurfaceBrush}" IsHitTestVisible="False"/>
       <Border Grid.Row="1" Margin="16,6,16,14" CornerRadius="12" Background="#101E2A">
         <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" Margin="12,7">
-          <TextBlock x:Name="EffortIcon" Text="❯" FontSize="17.5" FontWeight="SemiBold"
+          <TextBlock x:Name="EffortIcon" Grid.Row="1" Text="❯" FontSize="17.5" FontWeight="SemiBold"
                      Foreground="#98ADBF" VerticalAlignment="Center"/>
-          <TextBox x:Name="Prompt" Grid.Column="1" Classes="composer"
+          <TextBox x:Name="Prompt" Grid.Row="1" Grid.Column="1" Classes="composer"
                    FontSize="17.5" LineHeight="26" MaxHeight="135" AcceptsReturn="True" TextWrapping="Wrap"
                    ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="Ask a follow-up…"
                    AutomationProperties.Name="Follow-up prompt"/>
-          <Button x:Name="AttachButton" Grid.Column="2" Classes="action" Content="Attach"
-                  VerticalAlignment="Top" ToolTip.Tip="Attach images or text files"/>
-          <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2">
-            <WrapPanel x:Name="AttachmentList" Margin="0,6,0,0" ItemSpacing="6" LineSpacing="4" IsVisible="False"/>
-            <TextBlock x:Name="AttachmentError" Margin="0,4,0,0" FontSize="14" Foreground="#F6BAA7"
+          <Button x:Name="AttachButton" Grid.Row="1" Grid.Column="2" Classes="action attach" Content="Attach"
+                  ToolTip.Tip="Attach images or text files"/>
+          <StackPanel Grid.Column="1" Grid.ColumnSpan="2">
+            <ScrollViewer x:Name="PendingHost" MaxHeight="110" Margin="0,0,0,6"
+                          HorizontalScrollBarVisibility="Disabled" IsVisible="False">
+              <StackPanel Spacing="6">
+                <StackPanel x:Name="SteeringHost" IsVisible="False" Spacing="3">
+                  <TextBlock x:Name="SteeringStatus" FontSize="13" Foreground="#A1EAF1"
+                             AutomationProperties.LiveSetting="Polite"/>
+                  <StackPanel x:Name="SteeringMessages" Spacing="3"/>
+                </StackPanel>
+                <StackPanel x:Name="QueueHost" Spacing="4" IsVisible="False">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock x:Name="QueueStatus" VerticalAlignment="Center" FontSize="13"
+                               Foreground="#A1B4C7" AutomationProperties.LiveSetting="Polite"/>
+                    <Button x:Name="ResumeQueueButton" Grid.Column="1" Classes="action" Content="Run next"
+                            ToolTip.Tip="Resume queued messages"/>
+                  </Grid>
+                  <StackPanel x:Name="QueuedMessages" Spacing="3"/>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+            <WrapPanel x:Name="AttachmentList" Margin="0,0,0,6" ItemSpacing="6" LineSpacing="4" IsVisible="False"/>
+            <TextBlock x:Name="AttachmentError" Margin="0,0,0,4" FontSize="14" Foreground="#F6BAA7"
                        TextWrapping="Wrap" IsVisible="False" AutomationProperties.LiveSetting="Polite"/>
           </StackPanel>
         </Grid>

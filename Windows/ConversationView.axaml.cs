@@ -8,9 +8,15 @@ using Glint.Services;
 
 namespace Glint.Windows;
 
+internal enum FollowUpMode { Send, Steer, Queue }
+
 public partial class ConversationView : UserControl
 {
-    internal event Action<PromptSubmission>? ContinueSubmitted;
+    private static readonly string QueueShortcut = OperatingSystem.IsMacOS() ? "Cmd+Enter" : "Ctrl+Enter";
+
+    internal event Func<PromptSubmission, FollowUpMode, bool>? ContinueSubmitted;
+    internal event Action<int>? RemoveQueued;
+    internal event Action? ResumeQueue;
     public event Action? Dismissed;
 
     private string? _title;
@@ -27,13 +33,17 @@ public partial class ConversationView : UserControl
     private string? _livePrompt;
     private string _stream = "";
     private bool _renderQueued;
+    private bool _running;
+    private bool _canSteer;
+    private string _idleWatermark = "Ask a follow-up…";
 
     public ConversationView()
     {
         InitializeComponent();
-        _effort = new EffortMarker(Prompt, EffortIcon);
+        _effort = new EffortMarker(Prompt, EffortIcon, this);
         _attachments = new ComposerAttachments(Prompt, AttachButton, AttachmentList, AttachmentError);
         Prompt.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
+        ResumeQueueButton.Click += (_, _) => ResumeQueue?.Invoke();
         ComposerHost.SizeChanged += (_, _) =>
         {
             if (Prompt.IsFocused) ScrollTranscriptToEnd();
@@ -48,10 +58,6 @@ public partial class ConversationView : UserControl
 
     internal void Present(string prompt, IReadOnlyList<TranscriptExchange> transcript)
     {
-        Prompt.Text = "";
-        Prompt.IsReadOnly = false;
-        _effort.Reset();
-        _attachments.Clear();
         TranscriptBody.Children.Clear();
         _renderedExchanges = 0;
         UpdateTranscript(prompt, transcript);
@@ -90,6 +96,9 @@ public partial class ConversationView : UserControl
     public void Reset(bool stoppingRun)
     {
         _title = null;
+        Prompt.Text = "";
+        _effort.Reset();
+        _attachments.Clear();
         Present("", []);
         Prompt.IsReadOnly = stoppingRun;
     }
@@ -97,7 +106,21 @@ public partial class ConversationView : UserControl
     private void RestoreHeader(string prompt)
     {
         Subtitle.Text = _title ?? (prompt.Length == 0 ? "New conversation" : Strings.Summarize(prompt, 80));
-        Prompt.Watermark = prompt.Length == 0 ? "Ask Glint anything…" : "Ask a follow-up…";
+        _idleWatermark = prompt.Length == 0 ? "Ask Glint anything…" : "Ask a follow-up…";
+        UpdatePromptWatermark();
+    }
+
+    private void UpdatePromptWatermark()
+    {
+        if (!_running)
+        {
+            _effort.SetWatermark(_idleWatermark);
+            return;
+        }
+
+        var queueHint = _canSteer ? $"{QueueShortcut} to queue" : "Enter to queue";
+        var hint = _canSteer ? $"Enter to steer · {queueHint}" : queueHint;
+        _effort.SetWatermark($"Message ({hint})", $" ({queueHint})");
     }
 
     internal void BeginRun(string prompt, RunActivity activity, string status, string stream = "")
@@ -115,7 +138,6 @@ public partial class ConversationView : UserControl
         _statusLine.Text = status;
         _statusLine.IsVisible = stream.Length == 0;
         TranscriptBody.Children.Add(_liveExchange);
-        Prompt.IsReadOnly = true;
         RenderStream();
         ScrollTranscriptToEnd();
     }
@@ -144,10 +166,19 @@ public partial class ConversationView : UserControl
         RenderStream();
     }
 
-    private void AppendLiveUpdates(RunActivity activity)
+    internal void AppendLiveUpdates(RunActivity activity)
     {
-        foreach (var update in activity.Entries.OfType<AssistantUpdate>().Skip(_liveUpdates.Children.Count))
-            _liveUpdates.Children.Add(MarkdownRenderer.Render(update.Text, SessionText.Transcript));
+        if (_liveExchange is null) return;
+        bool follow = IsNearEnd;
+        int displayed = _liveUpdates.Children.Count;
+        var updates = activity.Entries.Where(entry => entry is AssistantUpdate or SteeringUpdate);
+        foreach (var entry in updates.Skip(displayed))
+        {
+            if (entry is SteeringUpdate steering) _liveUpdates.Children.Add(BuildPrompt(steering.Text));
+            else if (entry is AssistantUpdate update)
+                _liveUpdates.Children.Add(MarkdownRenderer.Render(update.Text, SessionText.Transcript));
+        }
+        if (follow && _liveUpdates.Children.Count > displayed) ScrollTranscriptToEnd();
     }
 
     internal void RefreshActivity()
@@ -163,6 +194,46 @@ public partial class ConversationView : UserControl
     {
         RemoveLiveExchange();
         Prompt.IsReadOnly = false;
+    }
+
+    internal void ShowPendingMessages(bool running, bool canSteer, IReadOnlyList<PromptSubmission> steering,
+        IReadOnlyList<PromptSubmission> queue)
+    {
+        _running = running;
+        _canSteer = canSteer;
+        UpdatePromptWatermark();
+        PendingHost.IsVisible = steering.Count > 0 || queue.Count > 0;
+        SteeringHost.IsVisible = steering.Count > 0;
+        SteeringStatus.Text = "Steering pending";
+        SteeringMessages.Children.Clear();
+        foreach (var message in steering)
+            SteeringMessages.Children.Add(BuildPendingLabel(message.DisplayText));
+
+        QueueHost.IsVisible = queue.Count > 0;
+        QueueStatus.Text = $"{queue.Count} queued";
+        ResumeQueueButton.IsVisible = !running;
+        QueuedMessages.Children.Clear();
+        for (int i = 0; i < queue.Count; i++)
+        {
+            int index = i;
+            var label = BuildPendingLabel(queue[i].DisplayText);
+            var remove = new Button { Content = "✕", Padding = new Thickness(6, 2) };
+            Avalonia.Automation.AutomationProperties.SetName(remove, $"Remove queued message {i + 1}");
+            remove.Click += (_, _) => RemoveQueued?.Invoke(index);
+            Grid.SetColumn(remove, 1);
+            QueuedMessages.Children.Add(new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { label, remove } });
+        }
+    }
+
+    private static TextBlock BuildPendingLabel(string message)
+    {
+        var label = new TextBlock
+        {
+            Text = Strings.Summarize(message, 160), TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        };
+        ToolTip.SetTip(label, message);
+        return label;
     }
 
     private void RemoveLiveExchange()
@@ -258,18 +329,27 @@ public partial class ConversationView : UserControl
 
     private void OnPromptKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || e.KeyModifiers == KeyModifiers.Shift) return;
+        if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
         e.Handled = true;
-        Submit();
+        if (!_running) Submit(FollowUpMode.Send);
+        else if (_canSteer && e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta))
+            Submit(FollowUpMode.Steer);
+        else Submit(FollowUpMode.Queue);
     }
 
-    private void Submit()
+    private void Submit(FollowUpMode mode)
     {
         if (_attachments.GetSubmission(_effort) is not { } submission) return;
+        if (mode == FollowUpMode.Steer && submission.Text.StartsWith('$'))
+        {
+            _attachments.SetError($"Press {QueueShortcut} to queue the shell command.");
+            return;
+        }
+        if (ContinueSubmitted?.Invoke(submission, mode) != true) return;
         Prompt.Text = "";
         _effort.Reset();
+        _attachments.Clear();
         FocusInput();
-        ContinueSubmitted?.Invoke(submission);
     }
 
     private async void OnCopyClick(object? sender, RoutedEventArgs e)

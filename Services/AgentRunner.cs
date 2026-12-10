@@ -48,6 +48,7 @@ public sealed class AgentRunner
     public event Action<string>? DeltaText;
     public event Action? StreamReset;
     internal event Action<string>? IntermediateReply;
+    internal event Action<PromptSubmission>? SteeringApplied;
     internal event Action<ToolActivity>? ToolActivityChanged;
 
     /// <summary>
@@ -81,7 +82,8 @@ public sealed class AgentRunner
 
     internal async Task<string> RunAsync(LlmClient llm, string prompt, CancellationToken ct,
         string reasoningEffort, IReadOnlyList<PromptAttachment>? attachments = null,
-        IReadOnlyList<ToolSpec>? availableTools = null)
+        IReadOnlyList<ToolSpec>? availableTools = null,
+        Func<IReadOnlyList<PromptSubmission>>? takeSteering = null)
     {
         // Capture this run's log: the app may swap in a fresh one for the
         // next session while this run is still winding down (cancel/destroy),
@@ -116,6 +118,18 @@ public sealed class AgentRunner
         string final = "";
         string? lastTurnSignature = null;
         int identicalTurns = 0;
+
+        void ApplySteering(IReadOnlyList<PromptSubmission> messages)
+        {
+            foreach (var message in messages)
+            {
+                session.Add(BuildUserMessage(message.Message, message.Attachments));
+                log?.User(message.Message);
+                SteeringApplied?.Invoke(message);
+            }
+            if (messages.Count > 0) lastTurnSignature = null;
+        }
+
         try
         {
             if (log is not null && await llm.GetContextWindowAsync(ct) is int contextWindow)
@@ -124,6 +138,7 @@ public sealed class AgentRunner
             for (int round = 1; round <= MaxRounds; round++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (takeSteering is not null) ApplySteering(takeSteering());
                 StatusChanged?.Invoke("Thinking…");
 
                 var turn = await llm.ChatAsync(
@@ -143,6 +158,18 @@ public sealed class AgentRunner
                     log?.Thinking($"round {round}", turn.Reasoning);
                 if (!string.IsNullOrWhiteSpace(turn.Content))
                     log?.Assistant($"round {round}", turn.Content);
+
+                if (takeSteering?.Invoke() is { Count: > 0 } revisions)
+                {
+                    // This reply was produced before the user's update. Preserve any
+                    // visible text, but ask again before acting on its proposed tools.
+                    if (!string.IsNullOrWhiteSpace(turn.Content))
+                        session.Add(ChatMessage.Of("assistant", turn.Content));
+                    IntermediateReply?.Invoke(turn.Content);
+                    StreamReset?.Invoke();
+                    ApplySteering(revisions);
+                    continue;
+                }
 
                 if (turn.ToolCalls.Count == 0)
                 {
@@ -232,6 +259,7 @@ public sealed class AgentRunner
                 log?.Note("no final answer (round budget exhausted or stuck loop) — " +
                           "requesting a tool-less wrap-up");
                 ct.ThrowIfCancellationRequested();
+                if (takeSteering is not null) ApplySteering(takeSteering());
                 var wrapUpInstruction = ChatMessage.Of("user",
                     "You have run out of tool rounds or repeated the same calls too many times. " +
                     "Report what you accomplished, what remains undone, and any important findings or errors.");

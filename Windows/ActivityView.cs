@@ -42,11 +42,15 @@ internal sealed class ActivityView : Expander
     public void Refresh()
     {
         var steps = _activity.Entries.OfType<ToolActivity>().ToArray();
-        int updates = _showUpdates ? _activity.Entries.Count(entry => entry is AssistantUpdate) : 0;
+        int updates = _showUpdates ? _activity.Entries.Count(entry => entry is AssistantUpdate or SteeringUpdate) : 0;
         IsVisible = steps.Length + updates > 0;
         if (!IsVisible) return;
-        var title = steps.Length == 1 ? "1 action" : $"{steps.Length} actions";
-        if (updates > 0) title += updates == 1 ? " · 1 update" : $" · {updates} updates";
+        var title = steps.Length switch { 0 => "", 1 => "1 action", _ => $"{steps.Length} actions" };
+        if (updates > 0)
+        {
+            if (steps.Length > 0) title += " · ";
+            title += updates == 1 ? "1 update" : $"{updates} updates";
+        }
         int failed = steps.Count(step => step.State == ToolActivityState.Failed);
         if (failed > 0) title += $" · {failed} failed";
         var lastState = steps.LastOrDefault()?.State;
@@ -61,6 +65,11 @@ internal sealed class ActivityView : Expander
         _rows.Children.Clear();
         foreach (var entry in _activity.Entries)
         {
+            if (entry is SteeringUpdate steering)
+            {
+                if (_showUpdates) _rows.Children.Add(MarkdownRenderer.Render($"❯ {steering.Text}", SessionText.Transcript));
+                continue;
+            }
             if (entry is AssistantUpdate update)
             {
                 if (_showUpdates) _rows.Children.Add(MarkdownRenderer.Render(update.Text, SessionText.Transcript));

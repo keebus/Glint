@@ -4,7 +4,9 @@ namespace Glint.Windows;
 
 internal sealed record TranscriptExchange(string Prompt, string Response, TurnStats? Stats, RunActivity Activity)
 {
-    public string Markdown => $"❯ {Prompt}\n\n{Response}";
+    public string Markdown => string.Join("\n\n",
+        Activity.Entries.OfType<SteeringUpdate>().Select(update => $"❯ {update.Text}")
+            .Prepend($"❯ {Prompt}").Append(Response));
 }
 
 internal sealed class RunActivity
@@ -24,4 +26,6 @@ internal sealed class RunActivity
     {
         if (!string.IsNullOrWhiteSpace(text)) _entries.Add(new AssistantUpdate(text));
     }
+
+    public void RecordSteering(string text) => _entries.Add(new SteeringUpdate(text));
 }

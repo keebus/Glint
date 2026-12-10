@@ -5,6 +5,7 @@ internal enum ToolActivityState { Running, Completed, Failed, Interrupted }
 internal abstract record RunActivityEntry;
 
 internal sealed record AssistantUpdate(string Text) : RunActivityEntry;
+internal sealed record SteeringUpdate(string Text) : RunActivityEntry;
 
 internal sealed record ToolActivity(string Label, ToolActivityState State, string? Detail = null) : RunActivityEntry
 {

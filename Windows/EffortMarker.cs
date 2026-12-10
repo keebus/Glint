@@ -7,7 +7,7 @@ using Glint.Services;
 namespace Glint.Windows;
 
 /// <summary>
-/// Moves leading mode markers out of the text box and onto the prompt icon.
+/// Selects reasoning effort with function keys or leading markers and updates the prompt icon.
 /// </summary>
 internal sealed class EffortMarker
 {
@@ -23,17 +23,19 @@ internal sealed class EffortMarker
 
     private readonly TextBox _input;
     private readonly TextBlock _icon;
-    private readonly string? _promptWatermark;
+    private string? _promptWatermark;
+    private string _commandHint = "";
     private int _level; // index into LevelBrushes — 0 = low (default)
     private bool _commandMode;
 
-    public EffortMarker(TextBox input, TextBlock icon)
+    public EffortMarker(TextBox input, TextBlock icon, InputElement shortcutScope)
     {
         _input = input;
         _icon = icon;
         _promptWatermark = input.Watermark;
+        SetLevel(0);
         _input.TextChanged += (_, _) => ConsumeMarker();
-        _input.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        shortcutScope.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
     }
 
     public string? GetSubmission(string? fallback = null)
@@ -45,21 +47,46 @@ internal sealed class EffortMarker
         return _commandMode ? "$" + text : new string('!', _level) + text.Trim();
     }
 
+    public void SetWatermark(string watermark, string commandHint = "")
+    {
+        _promptWatermark = watermark;
+        _commandHint = commandHint;
+        UpdateWatermark();
+    }
+
     /// <summary>Clears the marker state (fresh prompt).</summary>
     public void Reset()
     {
         if (!_commandMode && _level == 0) return;
         _commandMode = false;
-        _level = 0;
         _input.Classes.Remove("command");
         _icon.Text = "❯";
-        _icon.Foreground = LevelBrushes[0];
-        _input.Watermark = _promptWatermark;
+        SetLevel(0);
+        UpdateWatermark();
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!_commandMode || _input.IsReadOnly || e.Key != Key.Back ||
+        if (_input.IsReadOnly) return;
+
+        var level = e.Key switch
+        {
+            Key.F1 => 0,
+            Key.F2 => 1,
+            Key.F3 => 2,
+            Key.F4 => 3,
+            _ => -1,
+        };
+        if (level >= 0 && e.KeyModifiers == KeyModifiers.None)
+        {
+            ConsumeMarker();
+            if (_commandMode) return;
+            SetLevel(level);
+            e.Handled = true;
+            return;
+        }
+
+        if (!_commandMode || !_input.IsFocused || e.Key != Key.Back ||
             !string.IsNullOrEmpty(_input.Text)) return;
         Reset();
         e.Handled = true;
@@ -75,18 +102,27 @@ internal sealed class EffortMarker
         _commandMode = consumed < text.Length && text[consumed] == '$';
         if (consumed == 0 && !_commandMode) return;
 
-        _level = _commandMode ? 0 : Math.Min(_level + consumed, LevelBrushes.Count - 1);
+        SetLevel(_commandMode ? 0 : Math.Min(_level + consumed, LevelBrushes.Count - 1));
         if (_commandMode)
         {
             consumed++;
             _input.Classes.Add("command");
             _icon.Text = "$";
-            _input.Watermark = $"Enter a {BuiltinTools.ShellName} command…";
+            UpdateWatermark();
         }
-        _icon.Foreground = LevelBrushes[_level];
-
         var caret = Math.Max(0, _input.CaretIndex - consumed);
         _input.Text = text[consumed..];
         _input.CaretIndex = caret;
     }
+
+    private void SetLevel(int level)
+    {
+        _level = level;
+        _icon.Foreground = LevelBrushes[level];
+        ToolTip.SetTip(_icon, _commandMode ? null : $"Reasoning effort · {PromptEffort.Levels[level]} (F1–F4)");
+    }
+
+    private void UpdateWatermark() => _input.Watermark = _commandMode
+        ? $"Enter a {BuiltinTools.ShellName} command…{_commandHint}"
+        : _promptWatermark;
 }

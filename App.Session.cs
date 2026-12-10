@@ -22,6 +22,8 @@ public partial class App
         private CancellationTokenSource? _summaryRequest;
         private (LlmClient Client, string Prompt, string Reply)? _replyToSummarize;
         private readonly List<TranscriptExchange> _transcript = [];
+        private readonly List<PromptSubmission> _queued = [];
+        private readonly List<PromptSubmission> _pendingSteering = [];
         private string? _runPrompt;
         private RunActivity? _runActivity;
         private bool _debugNoteShown;
@@ -29,6 +31,7 @@ public partial class App
         private bool _titleRequested;
         private bool _closed;
         private bool _hasComputer;
+        private bool _canSteer;
         private bool _restoreDockedConversation;
         private (string Text, string Label) _summary = ("", "New conversation");
 
@@ -52,10 +55,13 @@ public partial class App
             _runner.StatusChanged += status => PostRunUpdate(() => _window.SetStatus(status));
             _runner.DeltaText += delta => PostRunUpdate(() => _window.AppendStream(delta));
             _runner.IntermediateReply += RecordIntermediateReply;
+            _runner.SteeringApplied += RecordSteering;
             _runner.ToolActivityChanged += RecordActivity;
 
             _window.Submitted += Submit;
-            _window.ContinueSubmitted += Submit;
+            _window.ContinueSubmitted += SubmitFollowUp;
+            _window.RemoveQueued += RemoveQueued;
+            _window.ResumeQueue += StartNextQueued;
             _window.OpenRequested += Expand;
             _window.DockRequested += Dock;
             _window.EscapePressed += OnEscapePressed;
@@ -79,6 +85,7 @@ public partial class App
         {
             _run?.Cancel();
             _window.CancelProviderStart();
+            ShowPendingMessages();
         }
 
         private void ResetConversation()
@@ -91,11 +98,14 @@ public partial class App
             _titleRequested = false;
             _runner.BeginSession();
             _transcript.Clear();
+            _queued.Clear();
+            _pendingSteering.Clear();
             _debugNoteShown = false;
             _restoreDockedConversation = false;
             _summary = ("", "New conversation");
             IsExpanded = true;
             _window.ResetConversation(_resetPending);
+            ShowPendingMessages();
             _run?.Cancel();
         }
 
@@ -103,6 +113,8 @@ public partial class App
         {
             _closed = true;
             _run?.Cancel();
+            _queued.Clear();
+            _pendingSteering.Clear();
             _titleRequest?.Cancel();
             ClearSummaryRequest();
             _app.OnSessionClosed(this);
@@ -116,6 +128,66 @@ public partial class App
         private void Submit(PromptSubmission submission)
         {
             if (!_closed && _run is null) _ = RunAsync(submission, continuation: IsExpanded);
+        }
+
+        private bool SubmitFollowUp(PromptSubmission submission, FollowUpMode mode)
+        {
+            if (_closed || _resetPending) return false;
+            if (mode == FollowUpMode.Steer)
+            {
+                if (!_canSteer || _run?.IsCancellationRequested != false || submission.Text.StartsWith('$'))
+                    return false;
+                _pendingSteering.Add(submission);
+                ShowPendingMessages();
+            }
+            else if (_run is not null || _queued.Count > 0)
+            {
+                _queued.Add(submission);
+                ShowPendingMessages();
+                if (mode == FollowUpMode.Send) StartNextQueued();
+            }
+            else
+                Submit(submission);
+            return true;
+        }
+
+        private void RemoveQueued(int index)
+        {
+            if (index < 0 || index >= _queued.Count) return;
+            _queued.RemoveAt(index);
+            ShowPendingMessages();
+        }
+
+        private void StartNextQueued()
+        {
+            if (_closed || _resetPending || _run is not null || _queued.Count == 0) return;
+            var next = _queued[0];
+            _queued.RemoveAt(0);
+            Submit(next);
+        }
+
+        private IReadOnlyList<PromptSubmission> TakeSteering()
+        {
+            if (_pendingSteering.Count == 0) return [];
+            var messages = _pendingSteering.ToArray();
+            _pendingSteering.Clear();
+            ShowPendingMessages();
+            return messages;
+        }
+
+        private void RecordSteering(PromptSubmission message)
+        {
+            if (_closed || _resetPending || _runActivity is not { } activity) return;
+            activity.RecordSteering(message.DisplayText);
+            if (IsExpanded) _window.AppendLiveUpdates(activity);
+        }
+
+        private void ShowPendingMessages()
+        {
+            if (_closed) return;
+            bool running = _run is not null && !_resetPending;
+            bool canSteer = running && _canSteer && _run?.IsCancellationRequested == false;
+            _window.ShowPendingMessages(running, canSteer, _pendingSteering, _queued);
         }
 
         private void SwitchModel()
@@ -255,23 +327,23 @@ public partial class App
             var tools = _app._enabledTools;
             var prompt = submission.Text;
             var command = prompt.StartsWith('$') ? prompt[1..] : null;
-            var (runPrompt, effort) = command is null
-                ? PromptEffort.Split(prompt)
-                : ("$ " + command.Trim(), "");
-            var modelPrompt = runPrompt;
-            if (submission.Attachments.Count > 0)
-                runPrompt += "\n\nAttachments: " + string.Join(", ", submission.Attachments.Select(file => file.Name));
+            var effort = command is null ? PromptEffort.Split(prompt).Effort : "";
+            var modelPrompt = submission.Message;
+            var runPrompt = submission.DisplayText;
             using var run = new CancellationTokenSource();
             _run = run;
+            _canSteer = command is null;
             _runPrompt = runPrompt;
             var activity = new RunActivity();
             _runActivity = activity;
             if (_debugLog is not null) _debugLogPath ??= _getLogPath(_debugLog);
+            bool completed = false;
 
             try
             {
                 _window.BeginRun(runPrompt, activity, continuation,
                     command is null ? "Thinking…" : "Running command…");
+                ShowPendingMessages();
                 if (command is null && connection.Launcher is { } provider)
                 {
                     _window.SetStatus($"Checking {provider.Name}…");
@@ -288,19 +360,21 @@ public partial class App
                 }
 
                 string final;
+                bool succeeded = true;
                 TurnStats? stats = null;
                 if (command is not null)
                 {
                     _debugLog?.User(runPrompt);
                     var result = await RunShellAsync(command, run.Token);
                     final = result.Text;
+                    succeeded = !result.IsError;
                     _debugLog?.Final(final);
                 }
                 else
                 {
                     _debugLog?.Note($"Model for this turn: {connection.Endpoint.Model} ({connection.Endpoint.BaseUrl})");
                     final = await _runner.RunAsync(connection.Client, modelPrompt, run.Token, effort,
-                        submission.Attachments, tools);
+                        submission.Attachments, tools, TakeSteering);
                     stats = _runner.LastResponseStats;
                 }
                 if (_closed || _resetPending) return;
@@ -335,6 +409,7 @@ public partial class App
                     _titleRequested = true;
                     _ = GenerateTitleAsync(connection.Client, runPrompt, final);
                 }
+                completed = succeeded;
             }
             catch (OperationCanceledException)
             {
@@ -362,8 +437,16 @@ public partial class App
                 _run = null;
                 _runPrompt = null;
                 _runActivity = null;
+                _canSteer = false;
                 _resetPending = false;
+                if (_pendingSteering.Count > 0)
+                {
+                    // A steer submitted during the final wrap-up can run as the next follow-up.
+                    _queued.InsertRange(0, _pendingSteering);
+                    _pendingSteering.Clear();
+                }
                 if (!_closed) _window.EndRun();
+                ShowPendingMessages();
                 if (_hasComputer)
                 {
                     // Hold access until any in-flight tool has finished, even after the window closes.
@@ -372,6 +455,7 @@ public partial class App
                     _app._computerGate.Release();
                 }
                 FlushDebugLog();
+                if (completed && _queued.Count > 0) Dispatcher.UIThread.Post(StartNextQueued);
             }
         }
 
@@ -399,7 +483,7 @@ public partial class App
 
         private void AppendExchange(string prompt, string response, TurnStats? stats, RunActivity activity)
         {
-            if (activity.Entries.Any(entry => entry is AssistantUpdate)) activity.IsExpanded = false;
+            if (activity.Entries.Any(entry => entry is AssistantUpdate or SteeringUpdate)) activity.IsExpanded = false;
             if (_debugLogPath is not null && !_debugNoteShown)
             {
                 _debugNoteShown = true;

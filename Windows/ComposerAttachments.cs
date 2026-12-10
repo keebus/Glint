@@ -53,9 +53,7 @@ internal sealed class ComposerAttachments
             return null;
         }
 
-        var submission = new PromptSubmission(text, _attachments.ToArray());
-        Clear();
-        return submission;
+        return new PromptSubmission(text, _attachments.ToArray());
     }
 
     public void Clear()
@@ -245,7 +243,7 @@ internal sealed class ComposerAttachments
         Changed?.Invoke();
     }
 
-    private void SetError(string? error)
+    internal void SetError(string? error)
     {
         _error.Text = error;
         _error.IsVisible = !string.IsNullOrWhiteSpace(error);

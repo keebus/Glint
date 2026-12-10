@@ -60,7 +60,9 @@ public partial class SessionWindow : Window
     private PointerPressedEventArgs? _headerPress;
 
     internal event Action<PromptSubmission>? Submitted;
-    internal event Action<PromptSubmission>? ContinueSubmitted;
+    internal event Func<PromptSubmission, FollowUpMode, bool>? ContinueSubmitted;
+    internal event Action<int>? RemoveQueued;
+    internal event Action? ResumeQueue;
     public event Action? OpenRequested;
     public event Action? DockRequested;
     public event Action? EscapePressed;
@@ -91,7 +93,9 @@ public partial class SessionWindow : Window
         };
         PromptPane.ContentSizeChanged += () => QueueCompactResize(View.Prompt);
         ProgressPane.ContentSizeChanged += () => QueueCompactResize(View.Progress);
-        ConversationPane.ContinueSubmitted += prompt => ContinueSubmitted?.Invoke(prompt);
+        ConversationPane.ContinueSubmitted += (prompt, mode) => ContinueSubmitted?.Invoke(prompt, mode) == true;
+        ConversationPane.RemoveQueued += index => RemoveQueued?.Invoke(index);
+        ConversationPane.ResumeQueue += () => ResumeQueue?.Invoke();
         ConversationPane.Dismissed += Close;
         SummaryPane.SetSummaryMode(true);
 
@@ -274,6 +278,12 @@ public partial class SessionWindow : Window
         ConversationPane.UpdateTranscript(prompt, transcript);
 
     internal void RefreshActivity() => ConversationPane.RefreshActivity();
+
+    internal void ShowPendingMessages(bool running, bool canSteer, IReadOnlyList<PromptSubmission> steering,
+        IReadOnlyList<PromptSubmission> queue) =>
+        ConversationPane.ShowPendingMessages(running, canSteer, steering, queue);
+
+    internal void AppendLiveUpdates(RunActivity activity) => ConversationPane.AppendLiveUpdates(activity);
 
     public void ResetConversation(bool stoppingRun)
     {

@@ -36,9 +36,11 @@ To start Glint automatically at sign-in, add a shortcut to `Glint.exe` in `shell
 | **Ctrl+N** / **⌘N** | Start a new conversation in the same window. |
 | **Esc** | Stop the active request or close an idle session. |
 
-Prefix a prompt with `!`, `!!`, or `!!!` to request medium, high, or max reasoning effort. The default is low. Type `$` first to run a command directly and include its output in the conversation. Glint uses PowerShell on Windows and zsh on macOS.
+Press **F1**, **F2**, **F3**, or **F4** in either prompt editor to select low, medium, high, or max reasoning effort. You can also prefix a prompt with `!`, `!!`, or `!!!` to step up the effort. The default is low. Type `$` first to run a command directly and include its output in the conversation. Glint uses PowerShell on Windows and zsh on macOS.
 
 Both composers accept up to four attachments per message. Images can be PNG, JPEG, WebP, or GIF, up to 5 MB each, and require a model that supports image input. UTF-8 text files can be up to 64 KB each. Attachments are sent to the selected model endpoint when you submit and stay in the in-memory conversation for follow-ups. You can also send attachments with an empty prompt.
+
+While a task is running, press **Enter** in the conversation to steer it before the next model turn. Press **Ctrl+Enter** or **Cmd+Enter** to queue a separate follow-up. Pending messages appear above the composer. Queued messages run in order, and you can remove one before it starts. A cancellation or failure pauses the queue. Use **Run next** to resume it.
 
 Open a run's action count in the conversation to see the tools Glint used, short results, and any failures or interrupted steps. Each run keeps its activity in the conversation, including after cancellation.
 
@@ -91,7 +93,7 @@ Each path takes 2–128 points. Glint holds the selected button for one path and
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). On macOS, also install the Xcode command line tools.
 
 - **Windows.** Run `dotnet build -c Release -m:1`, then open `bin\Release\net10.0\Glint.exe`.
-- **macOS.** Run `dotnet build -c Release -m:1`, then run `./bin/Release/net10.0/Glint`. To produce a self-contained app bundle and ZIP, run `bash Mac/package.sh v0.2.4 osx-arm64` on Apple silicon or use `osx-x64` on an Intel Mac.
+- **macOS.** Run `dotnet build -c Release -m:1`, then run `./bin/Release/net10.0/Glint`. To produce a self-contained app bundle and ZIP, run `bash Mac/package.sh v0.2.5 osx-arm64` on Apple silicon or use `osx-x64` on an Intel Mac.
 
 ## Repository layout
 

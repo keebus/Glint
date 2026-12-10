@@ -17,7 +17,7 @@ public partial class PromptView : UserControl
     public PromptView()
     {
         InitializeComponent();
-        _effort = new EffortMarker(Input, EffortIcon);
+        _effort = new EffortMarker(Input, EffortIcon, this);
         _attachments = new ComposerAttachments(Input, AttachButton, AttachmentList, AttachmentError);
         _attachments.Changed += () => ContentSizeChanged?.Invoke();
         Input.TextChanged += (_, _) => ContentSizeChanged?.Invoke();
@@ -48,6 +48,9 @@ public partial class PromptView : UserControl
     private void Submit()
     {
         if (_attachments.GetSubmission(_effort) is { } submission)
+        {
+            _attachments.Clear();
             Submitted?.Invoke(submission);
+        }
     }
 }

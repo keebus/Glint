@@ -13,8 +13,8 @@
     <TextBlock x:Name="ModelNotice" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"
                FontSize="14" Foreground="#A1EAF1" IsVisible="False"
                TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
-    <Button x:Name="AttachButton" Grid.Column="2" Classes="action" Content="Attach"
-            VerticalAlignment="Top" ToolTip.Tip="Attach images or text files"/>
+    <Button x:Name="AttachButton" Grid.Column="2" Classes="action attach" Content="Attach"
+            ToolTip.Tip="Attach images or text files"/>
     <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2">
       <WrapPanel x:Name="AttachmentList" Margin="0,6,0,0" ItemSpacing="6" LineSpacing="4" IsVisible="False"/>
       <TextBlock x:Name="AttachmentError" Margin="0,4,0,0" FontSize="14" Foreground="#F6BAA7"
