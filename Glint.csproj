@@ -10,7 +10,7 @@
     <AssemblyName>Glint</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.2.5</Version>
+    <Version>0.3.0</Version>
     <Description>Glint — quick-run agent for Windows and macOS</Description>
     <!-- Avoid walking downloaded tools, published builds and nested projects. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;Glint.Cli/**;Glint.Tests/**</DefaultItemExcludes>
