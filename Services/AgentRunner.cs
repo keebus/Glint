@@ -112,7 +112,10 @@ public sealed class AgentRunner
         // next session while this run is still winding down (cancel/destroy),
         // and late notes must never land in another session's log.
         var log = Log;
-        var session = _session;
+        // Work on a shallow copy. Compaction may summarize this run's own prompt
+        // and rewrite the entire prefix, so an index cannot roll back a failed run.
+        var original = _session;
+        var session = new List<ChatMessage>(original);
         var tools = availableTools ?? _tools;
         var promptImages = new List<ImageAttachment>();
         ImageAttachment? latestScreenshot = null;
@@ -140,8 +143,8 @@ public sealed class AgentRunner
         log?.Note(tools.Count == 0 ? "No tools enabled for this request." :
             $"Tools for this request: {string.Join(", ", tools.Select(tool => tool.Name))}");
 
-        int mark = session.Count;
         AddUserMessage(prompt, attachments);
+        var runPromptMessage = session[^1];
 
         string final = "";
         string? lastTurnSignature = null;
@@ -248,8 +251,7 @@ public sealed class AgentRunner
             // (see IsSafeCut), so assistant tool calls are never separated
             // from their tool results and a screenshot side-message never
             // becomes the head of the kept tail.
-            ChatMessage? runPromptMessage = mark >= 0 && mark < session.Count ? session[mark] : null;
-            int promptIndex = runPromptMessage is null ? -1 : session.IndexOf(runPromptMessage);
+            int promptIndex = session.IndexOf(runPromptMessage);
 
             int SelectCut(int budget)
             {
@@ -312,10 +314,12 @@ public sealed class AgentRunner
             int summaryInputLimit = declaredWindow is { } summaryWindow
                 ? Math.Max(2_000, summaryWindow - summaryAllowance - 1_500)
                 : 40_000;
-            string RenderHead() => string.Join("\n\n", segments);
-            while (segments.Count > firstRemovable + 1 &&
-                   EstimateTextTokens(RenderHead()) > summaryInputLimit)
-                segments.RemoveAt(firstRemovable);
+            // Avoid joining the whole transcript for every discarded segment.
+            long chars = segments.Sum(segment => (long)segment.Length + 2) - 2;
+            int skip = firstRemovable;
+            while (skip + 1 < segments.Count && chars > 4L * summaryInputLimit)
+                chars -= segments[skip++].Length + 2;
+            segments.RemoveRange(firstRemovable, skip - firstRemovable);
 
             var tail = session.Skip(cut).ToList();
             int headMessages = cut - headStart + (priorSummary is not null ? 1 : 0);
@@ -331,7 +335,7 @@ public sealed class AgentRunner
                 {
                     ChatMessage.Of("system", CompactionSystemPrompt(declaredWindow)),
                     ChatMessage.Of("user",
-                        "Write the handoff summary for this conversation:\n\n" + RenderHead()),
+                        "Write the handoff summary for this conversation:\n\n" + string.Join("\n\n", segments)),
                 };
                 try
                 {
@@ -385,10 +389,6 @@ public sealed class AgentRunner
 
             session.Clear();
             session.AddRange(compacted);
-            // The rollback mark tracked this run's prompt by index; re-point
-            // it at the same message object in the compacted history.
-            mark = runPromptMessage is not null ? session.IndexOf(runPromptMessage) : session.Count;
-            if (mark < 0) mark = session.Count;
             reportedTokens = null;
             reportedAtCount = 0;
             noCompactBeforeEstimate = trigger is { } trig2 && after >= trig2
@@ -422,14 +422,13 @@ public sealed class AgentRunner
                 await CompactIfNeededAsync(force: false);
                 StatusChanged?.Invoke("Thinking…");
 
-                int requestCount = session.Count;
                 AssistantTurn turn;
                 try
                 {
                     turn = await llm.ChatAsync(
                         session, tools,
                         onDelta: d => DeltaText?.Invoke(d),
-                        onReasoning: _ => StatusChanged?.Invoke("Thinking…"),
+                        onReasoning: null,
                         ct, reasoningEffort);
                 }
                 catch (Exception ex) when (!overflowRetried && !ct.IsCancellationRequested &&
@@ -450,7 +449,8 @@ public sealed class AgentRunner
                 if (turn.Stats?.ActiveTokens is { } activeTokens)
                 {
                     reportedTokens = activeTokens;
-                    reportedAtCount = requestCount;
+                    // Reported usage already counts the assistant's generated turn.
+                    reportedAtCount = session.Count + 1;
                 }
 
                 // The session may have been destroyed while the request was in
@@ -471,6 +471,8 @@ public sealed class AgentRunner
                     // visible text, but ask again before acting on its proposed tools.
                     if (!string.IsNullOrWhiteSpace(turn.Content))
                         session.Add(ChatMessage.Of("assistant", turn.Content));
+                    else if (turn.Stats?.ActiveTokens is not null)
+                        reportedAtCount = session.Count;
                     IntermediateReply?.Invoke(turn.Content);
                     StreamReset?.Invoke();
                     ApplySteering(revisions);
@@ -498,17 +500,19 @@ public sealed class AgentRunner
                 {
                     log?.Note($"stuck loop: identical tool calls repeated 3× in a row " +
                               $"(round {round}) — wrapping up");
+                    StreamReset?.Invoke();
                     break;
                 }
 
                 session.Add(ChatMessage.Assistant(turn.Content, turn.ToolCalls));
                 StreamReset?.Invoke();
 
+                var screenshots = new List<ImageAttachment>();
                 for (int i = 0; i < turn.ToolCalls.Count; i++)
                 {
+                    ct.ThrowIfCancellationRequested();
                     var call = turn.ToolCalls[i];
                     var spec = tools.FirstOrDefault(t => t.Name == call.Name);
-                    string id = string.IsNullOrEmpty(call.Id) ? $"Glint_{round}_{i}" : call.Id;
 
                     log?.ToolCall($"round {round}", call.Name, call.Arguments);
 
@@ -549,16 +553,18 @@ public sealed class AgentRunner
                     if (ToolActivityChanged is { } activityChanged)
                         activityChanged(ToolActivity.Finished(label, outcome));
                     ct.ThrowIfCancellationRequested();
-                    session.Add(ChatMessage.ToolResult(id, Strings.Trunc(outcome.Text, MaxToolResultChars)));
+                    session.Add(ChatMessage.ToolResult(call.Id, Strings.Trunc(outcome.Text, MaxToolResultChars)));
 
-                    // Images (screenshots) ride in a user message right after the
-                    // tool result: OpenAI-compatible tool messages are text-only.
+                    // All results must immediately follow the assistant's batch.
+                    // Interleaving user images invalidates multi-call requests.
                     if (outcome.Image is not null)
                     {
                         if (spec?.UsesDesktop == true) latestScreenshot = outcome.Image;
-                        session.Add(ChatMessage.UserContent("[screenshot]", outcome.Image));
+                        screenshots.Add(outcome.Image);
                     }
                 }
+                foreach (var screenshot in screenshots)
+                    session.Add(ChatMessage.UserContent("[screenshot]", screenshot));
             }
 
             if (string.IsNullOrWhiteSpace(final))
@@ -585,7 +591,7 @@ public sealed class AgentRunner
                         wrap = await llm.ChatAsync(
                             [.. session, wrapUpInstruction], Array.Empty<ToolSpec>(),
                             onDelta: d => DeltaText?.Invoke(d),
-                            onReasoning: _ => StatusChanged?.Invoke("Wrapping up…"),
+                            onReasoning: null,
                             ct, reasoningEffort);
                     }
                     catch (OperationCanceledException)
@@ -601,8 +607,7 @@ public sealed class AgentRunner
                             recovered = await CompactIfNeededAsync(force: true);
                             if (recovered) StreamReset?.Invoke();
                         }
-                        if (!recovered) break;
-                        // wrap-up is best effort — fall through to the dead-end message
+                        if (!recovered) throw;
                     }
                 }
                 if (wrap is not null)
@@ -617,13 +622,15 @@ public sealed class AgentRunner
                         LastResponseStats = wrap.Stats;
                 }
                 if (string.IsNullOrWhiteSpace(final))
-                    final = "The agent stopped without a final answer (tool-round limit reached).";
+                    throw new AgentException("The model returned no final answer after the wrap-up request.");
             }
 
             if (!string.IsNullOrWhiteSpace(final))
             {
                 session.Add(ChatMessage.Of("assistant", final));
                 log?.Final(final);
+                ct.ThrowIfCancellationRequested();
+                if (ReferenceEquals(_session, original)) _session = session;
             }
         }
         catch (Exception ex)
@@ -632,11 +639,6 @@ public sealed class AgentRunner
                 ? "run cancelled"
                 : $"{ex.GetType().Name}: {ex.Message}");
 
-            // Roll this run back so a cancelled/failed run can't corrupt the
-            // session history (assistant tool calls left without results or a
-            // late final answer landing in a session that was already wiped).
-            if (session.Count > mark)
-                session.RemoveRange(mark, session.Count - mark);
             throw;
         }
 
@@ -914,7 +916,7 @@ public sealed class AgentRunner
             // first await (GDI capture, SendInput, focus polls, file I/O all
             // block) — running them inline would freeze the whole UI for the
             // duration of a call.
-            return await Task.Run(() => spec.Run(args, ct));
+            return await Task.Run(() => spec.Run(args, ct), ct);
         }
         catch (OperationCanceledException)
         {

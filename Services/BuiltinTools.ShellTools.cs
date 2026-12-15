@@ -91,8 +91,8 @@ public static partial class BuiltinTools
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeout));
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-        var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+        var stdoutTask = ReadShellOutputAsync(process.StandardOutput, timeoutCts.Token);
+        var stderrTask = ReadShellOutputAsync(process.StandardError, timeoutCts.Token);
 
         bool timedOut = false;
         try
@@ -104,20 +104,12 @@ public static partial class BuiltinTools
             // Timeout or run cancellation — either way the child must not
             // survive the call (an orphaned pwsh keeps running otherwise).
             try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
-            if (ct.IsCancellationRequested)
-            {
-                // Drain so the read tasks aren't abandoned mid-read, then
-                // let the cancellation propagate — the runner owns it.
-                try { await stdoutTask; } catch { /* ignore */ }
-                try { await stderrTask; } catch { /* ignore */ }
-                throw;
-            }
             timedOut = true;
         }
 
-        string stdout = "", stderr = "";
-        try { stdout = await stdoutTask; } catch { /* ignore */ }
-        try { stderr = await stderrTask; } catch { /* ignore */ }
+        var output = await Task.WhenAll(stdoutTask, stderrTask);
+        ct.ThrowIfCancellationRequested();
+        timedOut |= timeoutCts.IsCancellationRequested;
 
         int exitCode;
         try { exitCode = process.ExitCode; } catch { exitCode = -1; }
@@ -126,10 +118,29 @@ public static partial class BuiltinTools
         if (timedOut) sb.AppendLine($"TIMED OUT after {timeout}s (process killed).");
         sb.AppendLine($"exit code: {exitCode}");
         sb.AppendLine("--- stdout ---");
-        sb.AppendLine(string.IsNullOrWhiteSpace(stdout) ? "(empty)" : Strings.Trunc(stdout.TrimEnd(), MaxShellOutput));
+        sb.AppendLine(output[0]);
         sb.AppendLine("--- stderr ---");
-        sb.AppendLine(string.IsNullOrWhiteSpace(stderr) ? "(empty)" : Strings.Trunc(stderr.TrimEnd(), MaxShellOutput));
+        sb.AppendLine(output[1]);
         return new ToolResult(sb.ToString().TrimEnd(), timedOut || exitCode != 0);
+    }
+
+    // Keep draining both pipes after the display limit to avoid blocking the child.
+    // Retain partial diagnostics when a command times out.
+    private static async Task<string> ReadShellOutputAsync(StreamReader reader, CancellationToken ct)
+    {
+        var output = new StringBuilder();
+        var buffer = new char[4096];
+        try
+        {
+            int read;
+            while ((read = await reader.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                output.Append(buffer, 0, Math.Min(read, MaxShellOutput + 1 - output.Length));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (IOException) when (ct.IsCancellationRequested) { }
+        var text = output.ToString();
+        if (text.Length > MaxShellOutput) return Strings.Trunc(text, MaxShellOutput);
+        return string.IsNullOrWhiteSpace(text) ? "(empty)" : text.TrimEnd();
     }
 
     internal static void ConfigureMacShell(ProcessStartInfo startInfo, string command)
@@ -154,7 +165,9 @@ public static partial class BuiltinTools
         Describe = a => $"Opening {Arg(a, "path", "…")}",
         Run = async (a, ct) =>
         {
-            var path = ctx.Resolve(Arg(a, "path"));
+            var target = StrArg(a, "path");
+            if (string.IsNullOrWhiteSpace(target)) return new ToolResult("Error: missing 'path'.", true);
+            var path = ctx.Resolve(target);
             ct.ThrowIfCancellationRequested();
             if (!File.Exists(path) && !Directory.Exists(path))
                 return new ToolResult($"Error: path not found: {path}", true);

@@ -110,7 +110,7 @@ public static class Cli
         if (!string.IsNullOrWhiteSpace(envDebug) && envDebug is not ("0" or "false"))
             debug = true;
         var envLog = Environment.GetEnvironmentVariable("GLINT_LOG");
-        if (!string.IsNullOrWhiteSpace(envLog))
+        if (logPath is null && !string.IsNullOrWhiteSpace(envLog))
         {
             logPath = envLog;
             debug = true;
@@ -242,7 +242,6 @@ public static class Cli
     /// </summary>
     public static async Task<int> RunAsync(CliOptions opts)
     {
-        if (OperatingSystem.IsWindows()) ComputerUse.EnablePhysicalPixels();
         // Prompt: argument, '-' or piped stdin. A redirected stdin is read
         // until EOF — standard pipe semantics for a dedicated CLI executable.
         string? prompt = opts.Prompt;
@@ -274,27 +273,25 @@ public static class Cli
         var workdir = BuiltinTools.WorkingDirectory;
         ModelSettings settings;
         EndpointInfo endpoint;
+        LlmClient connection;
         try
         {
             settings = ModelSettings.Load(ModelSettings.FilePath);
             endpoint = settings.ResolveEndpoint();
+            if (opts.ContextTokens is { } contextTokens)
+                endpoint = endpoint with { ContextTokens = contextTokens };
+            connection = new LlmClient(endpoint);
         }
         catch (Exception ex) when (ModelSettings.IsReadError(ex))
         {
             await WarnAsync($"could not read {ModelSettings.FilePath}: {ex.Message}");
             return 1;
         }
-        // An explicit --context-tokens wins over every declared source
-        // (per-model setting, GLINT_CONTEXT_TOKENS, endpoint metadata) —
-        // it exists so a run can be forced against a small window, e.g.
-        // to exercise compaction in tests.
-        if (opts.ContextTokens is { } contextTokens)
-            endpoint = endpoint with { ContextTokens = contextTokens };
+        using var llm = connection;
         var efforts = endpoint.ThinkingEfforts;
         var effort = opts.Effort is { } explicitEffort
             ? ResolveExplicitEffort(efforts, explicitEffort)
             : efforts.Resolve(PromptEffort.Step(efforts.DefaultLevel, markers));
-        using var llm = new LlmClient(endpoint);
         var tools = settings.CreateEnabledTools();
         var runner = new AgentRunner(llm, tools, workdir)
         {
@@ -310,8 +307,7 @@ public static class Cli
 
         if (!opts.Quiet)
         {
-            // Collapse repeated statuses: reasoning tokens all report
-            // "Thinking…", and printing each delta would flood stderr.
+            // Collapse repeated progress lines.
             string last = "";
             runner.StatusChanged += s =>
             {
@@ -322,17 +318,29 @@ public static class Cli
         }
 
         if (opts.Stream)
-            runner.DeltaText += d => { try { Console.Out.Write(d); Console.Out.Flush(); } catch { } };
+        {
+            bool wroteText = false;
+            runner.DeltaText += d =>
+            {
+                try { Console.Out.Write(d); Console.Out.Flush(); wroteText = true; } catch { }
+            };
+            runner.StreamReset += () =>
+            {
+                if (wroteText) Console.Out.WriteLine();
+                wroteText = false;
+            };
+        }
 
         using var cts = new CancellationTokenSource();
         bool firstCtrlC = true;
-        Console.CancelKeyPress += (_, e) =>
+        void CancelRun(object? sender, ConsoleCancelEventArgs e)
         {
             if (!firstCtrlC) return;      // second Ctrl+C: let the process die
             firstCtrlC = false;
             e.Cancel = true;
             cts.Cancel();
-        };
+        }
+        Console.CancelKeyPress += CancelRun;
 
         int exit = 0;
         try
@@ -353,6 +361,7 @@ public static class Cli
         }
         finally
         {
+            Console.CancelKeyPress -= CancelRun;
             if (log is not null)
             {
                 var path = opts.LogPath ?? log.DefaultPath;

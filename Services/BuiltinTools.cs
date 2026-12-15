@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -43,9 +44,18 @@ public static partial class BuiltinTools
 {
     internal static string DesktopUnit => OperatingSystem.IsMacOS() ? "screen points" : "physical screen pixels";
     internal static string PlatformName => OperatingSystem.IsMacOS() ? "macOS" : "Windows";
-    internal static string DataDirectory => Path.Combine(OperatingSystem.IsMacOS()
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
-        : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Glint");
+    internal static string DataDirectory
+    {
+        get
+        {
+            var path = Environment.GetEnvironmentVariable("GLINT_DATA_DIR");
+            if (!string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)) return path;
+            var parent = OperatingSystem.IsMacOS()
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
+                : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            return Path.Combine(parent, "Glint");
+        }
+    }
 
     private static string? _workdir;
 
@@ -81,6 +91,7 @@ public static partial class BuiltinTools
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
                 MaxRecursionDepth = 40,
             },
         };
@@ -128,14 +139,17 @@ public static partial class BuiltinTools
     private static readonly string[] JunkDirs =
         [".git", ".vs", "bin", "obj", "node_modules"];
 
-    private static bool IsJunk(string path)
-    {
-        var sep = Path.DirectorySeparatorChar.ToString();
-        foreach (var junk in JunkDirs)
-            if (path.Contains(sep + junk + sep, StringComparison.OrdinalIgnoreCase))
-                return true;
-        return false;
-    }
+    // Prune before descent. An explicitly chosen root may itself live under e.g. bin.
+    private static IEnumerable<string> EnumerateFiles(string root, ToolContext ctx, CancellationToken ct) =>
+        new FileSystemEnumerable<string>(root, static (ref FileSystemEntry entry) => entry.ToFullPath(), ctx.Enumeration)
+        {
+            ShouldIncludePredicate = static (ref FileSystemEntry entry) => !entry.IsDirectory,
+            ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return !JunkDirs.Contains(entry.FileName.ToString(), StringComparer.OrdinalIgnoreCase);
+            },
+        };
 
     private static bool IsBinary(string path)
     {
@@ -203,7 +217,7 @@ public static partial class BuiltinTools
         }
         sb.Append('$');
         return new Regex(sb.ToString(),
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline, SearchMatchTimeout);
     }
 
     private static string? StrArg(JsonElement a, string name) =>

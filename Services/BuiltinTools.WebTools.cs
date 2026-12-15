@@ -29,9 +29,11 @@ public static partial class BuiltinTools
         var http = new HttpClient(new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            UseCookies = false,
         })
         {
             Timeout = Timeout.InfiniteTimeSpan,
+            MaxResponseContentBufferSize = 4 * 1024 * 1024,
         };
         http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", BrowserAgent);
         http.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.9");
@@ -95,7 +97,7 @@ public static partial class BuiltinTools
             using (response)
             {
                 var contentType = response.Content.Headers.ContentType?.ToString() ?? "(none)";
-                bool textish = contentType.Length == 0 ||
+                bool textish = response.Content.Headers.ContentType is null ||
                     contentType.Contains("text/", StringComparison.OrdinalIgnoreCase) ||
                     contentType.Contains("json", StringComparison.OrdinalIgnoreCase) ||
                     contentType.Contains("xml", StringComparison.OrdinalIgnoreCase) ||

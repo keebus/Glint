@@ -4,19 +4,20 @@
 
 .DESCRIPTION
   Runs Glint.Cli.exe against Scripts/ContextCompactionStub.py, which scripts
-  a deterministic read_file run over three ~29 KB marker files. Two scenarios:
+  a deterministic read_file run over three ~29 KB marker files. Three scenarios:
 
     1. declared  - the run is forced against a small window with
                    --context-tokens 20000 (no GLINT_CONTEXT_TOKENS set), so
                    compaction must fire mid-run: the oldest file is
                    summarized away, the newest stays verbatim.
-    2. overflow  - nothing declares a window and the stub rejects oversized
+    2. metadata  - piped stdin and streamed output with the window obtained
+                   from the provider's model metadata.
+    3. overflow  - nothing declares a window and the stub rejects oversized
                    requests; Glint must compact once and retry.
 
   Assertions use the stub's request log (events JSONL) and the Glint debug
-  log. Your real %APPDATA%\Glint\settings.json is moved aside for the run
-  (so the stub is the automatic endpoint) and restored afterwards, even on
-  failure. Quit the resident Glint.exe first if it is running - it locks
+  log. Glint and OpenCode configuration, skills, memory and logs are isolated
+  under a temporary directory. Quit the resident Glint.exe first if it locks
   the build output this script may need to refresh.
 
   Requires: pwsh 7, python on PATH, a built Glint.Cli.exe (built for you
@@ -66,11 +67,9 @@ foreach ($file in @(
     Set-Content -Path (Join-Path $workDir $file.Name) -Value $lines -Encoding utf8
 }
 
-$settings = Join-Path $env:APPDATA 'Glint\settings.json'
-$settingsBackup = Join-Path $testDir 'settings-backup.json'
-$settingsMoved = $false
 $savedEnv = @{}
-foreach ($name in 'GLINT_BASE_URL', 'GLINT_MODEL', 'GLINT_CONTEXT_TOKENS', 'STUB_MODE', 'STUB_PORT', 'STUB_EVENTS') {
+foreach ($name in 'GLINT_BASE_URL', 'GLINT_MODEL', 'GLINT_CONTEXT_TOKENS', 'STUB_MODE', 'STUB_PORT', 'STUB_EVENTS',
+    'GLINT_DATA_DIR', 'GLINT_API_KEY', 'GLINT_MEMORY', 'GLINT_LOG', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME') {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 
@@ -83,23 +82,29 @@ function Invoke-Scenario([string] $Name, [string] $Mode, [int] $ScenarioPort, [b
     $env:STUB_MODE = $Mode
     $env:STUB_PORT = "$ScenarioPort"
     $env:STUB_EVENTS = $events
-    $stub = Start-Process python -ArgumentList (Join-Path $PSScriptRoot 'ContextCompactionStub.py') -PassThru -NoNewWindow
+    $stub = Start-Process python -ArgumentList ('"' + (Join-Path $PSScriptRoot 'ContextCompactionStub.py') + '"') -PassThru -WindowStyle Hidden
     $output = ''
     $exit = 1
     try {
         Start-Sleep -Seconds 1
+        if ($stub.HasExited) { throw "Stub could not start on port $ScenarioPort." }
         $env:GLINT_BASE_URL = "http://127.0.0.1:$ScenarioPort/v1"
         $env:GLINT_MODEL = 'stub-model'
         Remove-Item Env:GLINT_CONTEXT_TOKENS -ErrorAction SilentlyContinue
 
         $cliArgs = @('--workdir', $workDir, '--debug', '--log', $log)
         if ($UseContextFlag) { $cliArgs += @('--context-tokens', '20000') }
-        $cliArgs += 'Read the three big files in order and report their markers.'
-        $output = & $CliPath @cliArgs 2>&1 | Out-String
+        $prompt = 'Read the three big files in order and report their markers.'
+        if ($Name -eq 'metadata') {
+            $output = $prompt | & $CliPath @cliArgs --quiet --stream - 2>&1 | Out-String
+        } else {
+            $output = & $CliPath @cliArgs $prompt 2>&1 | Out-String
+        }
         $exit = $LASTEXITCODE
     }
     finally {
-        Stop-Process -Id $stub.Id -Force -ErrorAction SilentlyContinue
+        if (!$stub.HasExited) { $stub.Kill($true) }
+        $stub.Dispose()
     }
 
     $evts = @()
@@ -109,6 +114,9 @@ function Invoke-Scenario([string] $Name, [string] $Mode, [int] $ScenarioPort, [b
 }
 
 try {
+    $env:GLINT_DATA_DIR = Join-Path $testDir 'profile'
+    $env:XDG_CONFIG_HOME = $env:XDG_DATA_HOME = $env:GLINT_DATA_DIR
+    $env:GLINT_MEMORY = $env:GLINT_LOG = $env:GLINT_API_KEY = $null
     Write-Host "CLI argument checks"
     $bad = & $CliPath --context-tokens abc 'hello' 2>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 2 -and $bad -match '--context-tokens') '--context-tokens abc is a usage error (exit 2)'
@@ -116,13 +124,6 @@ try {
     Assert-True ($LASTEXITCODE -eq 2) '--context-tokens 0 is a usage error (exit 2)'
     $help = & $CliPath --help 2>&1 | Out-String
     Assert-True ($help -match '--context-tokens') '--help documents --context-tokens'
-
-    # Route the automatic endpoint at the stub: move the real settings aside
-    # (restored in finally below, whatever happens).
-    if (Test-Path $settings) {
-        Move-Item $settings $settingsBackup -Force
-        $settingsMoved = $true
-    }
 
     $r = Invoke-Scenario 'declared' 'declared' $Port $true
     Assert-True ($r.Exit -eq 0) 'declared: CLI exits 0'
@@ -133,6 +134,10 @@ try {
     Assert-True ($r.LogText -match 'Declared context window: 20000 tokens') 'declared: debug log shows the forced 20000-token window'
     Assert-True ($r.LogText -match 'context compacted:') 'declared: debug log records the compaction'
 
+    $r = Invoke-Scenario 'metadata' 'declared' ($Port + 2) $false
+    Assert-True ($r.Exit -eq 0 -and $r.Output -match 'DONE_AFTER_COMPACT') 'metadata: piped stdin and streamed reply'
+    Assert-True ($r.LogText -match 'Declared context window: 20000 tokens') 'metadata: context discovered from model route'
+
     $r = Invoke-Scenario 'overflow' 'overflow' ($Port + 1) $false
     Assert-True ($r.Exit -eq 0) 'overflow: CLI exits 0'
     Assert-True ($r.Output -match 'DONE_AFTER_COMPACT') 'overflow: run completes after compact-and-retry'
@@ -141,10 +146,6 @@ try {
     Assert-True ($r.LogText -match 'provider rejected the request as too long') 'overflow: debug log records the overflow recovery'
 }
 finally {
-    if ($settingsMoved -and (Test-Path $settingsBackup)) {
-        Move-Item $settingsBackup $settings -Force
-        Write-Host "`nRestored $settings"
-    }
     foreach ($name in $savedEnv.Keys) {
         if ($null -eq $savedEnv[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
         else { Set-Item "Env:$name" $savedEnv[$name] }

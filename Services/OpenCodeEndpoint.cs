@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -160,73 +159,17 @@ public static partial class OpenCodeEndpoint
         try
         {
             if (!File.Exists(path)) return null;
-            var text = StripJsonc(File.ReadAllText(path));
-            return JsonDocument.Parse(text).RootElement.Clone();
+            using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
+            {
+                AllowTrailingCommas = true,
+                CommentHandling = JsonCommentHandling.Skip,
+            });
+            return doc.RootElement.Clone();
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
         }
-    }
-
-    /// <summary>Removes // and /* */ comments and trailing commas (outside strings).</summary>
-    private static string StripJsonc(string text)
-    {
-        var sb = new StringBuilder(text.Length);
-        bool inString = false;
-        for (int i = 0; i < text.Length; i++)
-        {
-            char c = text[i];
-
-            if (inString)
-            {
-                sb.Append(c);
-                if (c == '\\' && i + 1 < text.Length)
-                {
-                    sb.Append(text[i + 1]);
-                    i++;
-                }
-                else if (c == '"')
-                {
-                    inString = false;
-                }
-                continue;
-            }
-
-            if (c == '"')
-            {
-                inString = true;
-                sb.Append(c);
-            }
-            else if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
-            {
-                while (i < text.Length && text[i] != '\n') i++;
-            }
-            else if (c == '/' && i + 1 < text.Length && text[i + 1] == '*')
-            {
-                i += 2;
-                while (i + 1 < text.Length && !(text[i] == '*' && text[i + 1] == '/')) i++;
-                i++; // skip the '/'
-            }
-            else if (c == ',')
-            {
-                // Trailing comma: drop it when the next non-whitespace character
-                // closes an object/array. Done here — string-aware — because a
-                // whole-text regex would also corrupt string values containing
-                // ",}" or ",]".
-                int j = i + 1;
-                while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
-                if (j < text.Length && (text[j] == '}' || text[j] == ']'))
-                    continue; // skip the comma
-                sb.Append(c);
-            }
-            else
-            {
-                sb.Append(c);
-            }
-        }
-
-        return sb.ToString();
     }
 
     /// <summary>Expands {env:VAR} and ${VAR} references.</summary>

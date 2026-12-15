@@ -24,7 +24,7 @@ public static partial class BuiltinTools
         Describe = _ => "Listing directory…",
         Run = async (a, ct) =>
         {
-            var dir = ctx.Resolve(Arg(a, "path"));
+            var dir = ctx.Resolve(StrArg(a, "path"));
             ct.ThrowIfCancellationRequested();
             if (!Directory.Exists(dir))
                 return new ToolResult($"Error: directory not found: {dir}", true);
@@ -32,16 +32,14 @@ public static partial class BuiltinTools
             var entries = new List<(string Name, bool IsDir, long Size)>();
             try
             {
-                foreach (var d in Directory.EnumerateDirectories(dir))
-                    entries.Add((Path.GetFileName(d), true, 0));
-                foreach (var f in Directory.EnumerateFiles(dir))
+                foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
                 {
-                    long size = 0;
-                    try { size = new FileInfo(f).Length; } catch { /* ignore */ }
-                    entries.Add((Path.GetFileName(f), false, size));
+                    ct.ThrowIfCancellationRequested();
+                    if (entry is FileInfo file) entries.Add((file.Name, false, file.Length));
+                    else entries.Add((entry.Name, true, 0));
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 return new ToolResult($"Error listing {dir}: {ex.Message}", true);
             }
@@ -69,7 +67,8 @@ public static partial class BuiltinTools
     // ---- read_file ----
 
     private const int MaxFileBytes = 16 * 1024 * 1024;
-    private const int MaxReadChars = 64_000;
+    // Leave room for the file name and paging notes in the agent's 48k result.
+    private const int MaxReadChars = 46_000;
 
     private static ToolSpec ReadFile(ToolContext ctx) => new()
     {
@@ -85,7 +84,10 @@ public static partial class BuiltinTools
         Describe = a => $"Reading {Arg(a, "path", "file")}",
         Run = async (a, ct) =>
         {
-            var path = ctx.Resolve(Arg(a, "path"));
+            var target = StrArg(a, "path");
+            if (string.IsNullOrWhiteSpace(target))
+                return new ToolResult("Error: missing 'path'.", true);
+            var path = ctx.Resolve(target);
             ct.ThrowIfCancellationRequested();
             if (!File.Exists(path))
                 return new ToolResult($"Error: file not found: {path}", true);
@@ -96,26 +98,32 @@ public static partial class BuiltinTools
             if (IsBinary(path))
                 return new ToolResult($"Error: {path} is a binary file.", true);
 
-            string[] lines;
-            try { lines = File.ReadAllLines(path); }
-            catch (Exception ex) { return new ToolResult($"Error reading {path}: {ex.Message}", true); }
-
-            int start = Math.Max(0, IntArg(a, "offset", 1) - 1);
-            int limit = IntArg(a, "limit", int.MaxValue);
-            if (start >= lines.Length)
-                return new ToolResult($"Error: offset beyond end of file ({lines.Length} lines).", true);
-
-            int end = Math.Min(lines.Length, start + Math.Max(1, limit));
-            var slice = lines.Skip(start).Take(end - start);
-            var text = string.Join('\n', slice);
-
+            int start = Math.Max(1, IntArg(a, "offset", 1));
+            int limit = Math.Max(1, IntArg(a, "limit", int.MaxValue));
+            int lines = 0, shown = 0;
+            var text = new StringBuilder();
+            try
+            {
+                foreach (var line in File.ReadLines(path))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    lines++;
+                    if (lines < start || shown == limit || text.Length > MaxReadChars) continue;
+                    if (shown++ > 0) text.Append('\n');
+                    text.Append(line, 0, Math.Min(line.Length, MaxReadChars + 1 - text.Length));
+                }
+            }
+            catch (IOException ex) { return new ToolResult($"Error reading {path}: {ex.Message}", true); }
+            if (start > lines && (lines > 0 || start > 1))
+                return new ToolResult($"Error: offset beyond end of file ({lines} lines).", true);
             if (text.Length > MaxReadChars)
-                text = text[..Strings.SafeEnd(text, MaxReadChars)] + "\n…[truncated]";
-
-            if (end < lines.Length)
-                text += $"\n…[{lines.Length - end} more lines]";
-
-            return new ToolResult($"File: {path} ({lines.Length} lines)\n\n{text}");
+            {
+                text.Length = char.IsLowSurrogate(text[MaxReadChars]) ? MaxReadChars - 1 : MaxReadChars;
+                text.Append("\n…[truncated]");
+            }
+            int remaining = lines - (start - 1) - shown;
+            if (remaining > 0) text.Append($"\n…[{remaining} more lines]");
+            return new ToolResult($"File: {path} ({lines} lines)\n\n{text}");
         },
     };
 
@@ -134,11 +142,12 @@ public static partial class BuiltinTools
         Describe = a => $"Writing {Arg(a, "path", "file")}",
         Run = async (a, ct) =>
         {
-            var path = ctx.Resolve(Arg(a, "path"));
+            var target = StrArg(a, "path");
             var content = StrArg(a, "content");
             ct.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(path))
+            if (string.IsNullOrWhiteSpace(target))
                 return new ToolResult("Error: missing 'path'.", true);
+            var path = ctx.Resolve(target);
             if (content == null)
                 return new ToolResult("Error: missing 'content'.", true);
 
@@ -147,10 +156,10 @@ public static partial class BuiltinTools
                 var dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 bool existed = File.Exists(path);
-                await File.WriteAllTextAsync(path, content, new UTF8Encoding(false), ct);
+                await SaveTextAsync(path, content, new UTF8Encoding(false), ct);
                 return new ToolResult($"{(existed ? "Overwrote" : "Wrote")} {content.Length:N0} chars → {path}");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 return new ToolResult($"Error writing {path}: {ex.Message}", true);
             }
@@ -162,7 +171,7 @@ public static partial class BuiltinTools
     private static ToolSpec EditFile(ToolContext ctx) => new()
     {
         Name = "edit_file",
-        Description = "Replace an exact string in a file. old_string must match the file content exactly (including whitespace).",
+            Description = "Replace an exact string in a UTF-8 text file up to 16 MB. Match whitespace exactly. LF line breaks also match CRLF in Windows files.",
         Parameters = JsonNode.Parse("""
             {"type":"object","required":["path","old_string","new_string"],"properties":{
               "path":{"type":"string","description":"File path"},
@@ -174,9 +183,14 @@ public static partial class BuiltinTools
         Describe = a => $"Editing {Arg(a, "path", "file")}",
         Run = async (a, ct) =>
         {
-            var path = ctx.Resolve(Arg(a, "path"));
+            var target = StrArg(a, "path");
+            if (string.IsNullOrWhiteSpace(target))
+                return new ToolResult("Error: missing 'path'.", true);
+            var path = ctx.Resolve(target);
             var oldStr = StrArg(a, "old_string");
-            var newStr = StrArg(a, "new_string") ?? "";
+            var newStr = StrArg(a, "new_string");
+            if (newStr is null)
+                return new ToolResult("Error: 'new_string' is required. Use an empty string to delete text.", true);
             bool replaceAll = BoolArg(a, "replace_all");
             ct.ThrowIfCancellationRequested();
 
@@ -185,37 +199,79 @@ public static partial class BuiltinTools
             if (string.IsNullOrEmpty(oldStr))
                 return new ToolResult("Error: 'old_string' is required and must be non-empty.", true);
 
+            if (new FileInfo(path).Length > MaxFileBytes || IsBinary(path))
+                return new ToolResult("Error: editing requires a UTF-8 text file of at most 16 MB.", true);
+            var bytes = await File.ReadAllBytesAsync(path, ct);
+            var encoding = new UTF8Encoding(bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble), true);
             string text;
-            try { text = File.ReadAllText(path); }
-            catch (Exception ex) { return new ToolResult($"Error reading {path}: {ex.Message}", true); }
+            try { text = encoding.GetString(bytes.AsSpan(encoding.Preamble.Length)); }
+            catch (DecoderFallbackException) { return new ToolResult("Error: file is not valid UTF-8.", true); }
 
-            int count = CountOccurrences(text, oldStr!);
+            // read_file presents line breaks as LF. Match them in Windows files too.
+            if ((oldStr.Contains('\n') || newStr.Contains('\n')) &&
+                text.Contains("\r\n") && !text.Replace("\r\n", "").Contains('\n'))
+            {
+                oldStr = oldStr.Replace("\r\n", "\n").Replace("\n", "\r\n");
+                newStr = newStr.Replace("\r\n", "\n").Replace("\n", "\r\n");
+            }
+
+            int count = replaceAll ? CountOccurrences(text, oldStr) : text.Contains(oldStr) ? 1 : 0;
             if (count == 0)
                 return new ToolResult(
                     $"Error: old_string not found in {path}. Read the file first and copy the exact text, including whitespace and indentation.", true);
 
+            if (text.Length + (long)count * (newStr.Length - oldStr.Length) > MaxFileBytes)
+                return new ToolResult("Error: replacement would exceed the file size limit.", true);
             string updated;
             if (replaceAll)
             {
-                updated = text.Replace(oldStr!, newStr);
+                updated = text.Replace(oldStr, newStr);
             }
             else
             {
-                int idx = text.IndexOf(oldStr!, StringComparison.Ordinal);
-                updated = text.Remove(idx, oldStr!.Length).Insert(idx, newStr);
+                int idx = text.IndexOf(oldStr, StringComparison.Ordinal);
+                updated = text.Remove(idx, oldStr.Length).Insert(idx, newStr);
             }
 
             try
             {
-                await File.WriteAllTextAsync(path, updated, new UTF8Encoding(false), ct);
+                if (encoding.GetByteCount(updated) + encoding.Preamble.Length > MaxFileBytes)
+                    return new ToolResult("Error: replacement would exceed the file size limit.", true);
+                await SaveTextAsync(path, updated, encoding, ct);
                 return new ToolResult($"Edited {path}: {count} replacement(s){(replaceAll ? "" : " (first only)")}.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 return new ToolResult($"Error writing {path}: {ex.Message}", true);
             }
         },
     };
+
+    // Finish writing beside the destination before replacing it. Cancellation or
+    // disk errors during the write must leave the previous contents intact.
+    private static async Task SaveTextAsync(string path, string content, Encoding encoding, CancellationToken ct)
+    {
+        if (File.Exists(path))
+            path = File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+        var temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var stream = new FileStream(temp, options);
+        try
+        {
+            await using (stream)
+            await using (var writer = new StreamWriter(stream, encoding))
+                await writer.WriteAsync(content.AsMemory(), ct);
+            ct.ThrowIfCancellationRequested();
+            if (!File.Exists(path)) File.Move(temp, path);
+            else
+            {
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, File.GetUnixFileMode(path));
+                File.Replace(temp, path, null);
+            }
+        }
+        finally { File.Delete(temp); }
+    }
 
     // ---- glob ----
 
@@ -238,7 +294,7 @@ public static partial class BuiltinTools
             if (string.IsNullOrEmpty(pattern))
                 return new ToolResult("Error: missing 'pattern'.", true);
 
-            var baseDir = ctx.Resolve(Arg(a, "path"));
+            var baseDir = ctx.Resolve(StrArg(a, "path"));
             ct.ThrowIfCancellationRequested();
             if (!Directory.Exists(baseDir))
                 return new ToolResult($"Error: directory not found: {baseDir}", true);
@@ -251,10 +307,9 @@ public static partial class BuiltinTools
             int count = 0;
             try
             {
-                foreach (var f in Directory.EnumerateFiles(baseDir, "*", ctx.Enumeration))
+                foreach (var f in EnumerateFiles(baseDir, ctx, ct))
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (IsJunk(f)) continue;
                     var rel = Path.GetRelativePath(baseDir, f).Replace('\\', '/');
                     if (rx.IsMatch(rel))
                     {
@@ -267,7 +322,7 @@ public static partial class BuiltinTools
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 return new ToolResult($"Error searching {baseDir}: {ex.Message}", true);
             }
@@ -308,7 +363,7 @@ public static partial class BuiltinTools
             if (string.IsNullOrEmpty(pattern))
                 return new ToolResult("Error: missing 'pattern'.", true);
 
-            var baseDir = ctx.Resolve(Arg(a, "path"));
+            var baseDir = ctx.Resolve(StrArg(a, "path"));
             bool caseSensitive = BoolArg(a, "case_sensitive");
             ct.ThrowIfCancellationRequested();
             if (!Directory.Exists(baseDir))
@@ -340,7 +395,7 @@ public static partial class BuiltinTools
             var sw = Stopwatch.StartNew();
             try
             {
-                foreach (var f in Directory.EnumerateFiles(baseDir, "*", ctx.Enumeration))
+                foreach (var f in EnumerateFiles(baseDir, ctx, ct))
                 {
                     ct.ThrowIfCancellationRequested();
                     if (sw.ElapsedMilliseconds > SearchBudgetMs)
@@ -348,7 +403,6 @@ public static partial class BuiltinTools
                         budgetExceeded = true;
                         break;
                     }
-                    if (IsJunk(f)) continue;
                     if (includeRx != null && !includeRx.IsMatch(Path.GetFileName(f))) continue;
                     try
                     {
@@ -359,6 +413,7 @@ public static partial class BuiltinTools
                         int lineNo = 0;
                         foreach (var line in File.ReadLines(f))
                         {
+                            ct.ThrowIfCancellationRequested();
                             // Budget also applies within a single file — a large
                             // file of pathological lines must not outrun it.
                             if (sw.ElapsedMilliseconds > SearchBudgetMs)
@@ -380,14 +435,14 @@ public static partial class BuiltinTools
                         // pathological pattern on this file — skip it, report below
                         timedOutFiles++;
                     }
-                    catch
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         // skip unreadable files
                     }
                     if (matches >= MaxSearchMatches) break;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 return new ToolResult($"Error searching {baseDir}: {ex.Message}", true);
             }

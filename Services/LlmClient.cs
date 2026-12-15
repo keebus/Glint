@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -143,17 +144,30 @@ public sealed class LlmClient : IDisposable
     internal EndpointInfo Endpoint => _ep;
 
     public LlmClient(EndpointInfo ep)
-    {
-        _ep = ep;
-        _http = new HttpClient(new SocketsHttpHandler
+        : this(ep, new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        })
+            UseCookies = false,
+        }) { }
+
+    internal LlmClient(EndpointInfo ep, HttpMessageHandler handler)
+    {
+        _ep = ep;
+        _http = new HttpClient(handler)
         {
             Timeout = Timeout.InfiniteTimeSpan,
+            MaxResponseContentBufferSize = 8 * 1024 * 1024,
         };
-        if (!string.IsNullOrEmpty(ep.ApiKey))
-            _http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"Bearer {ep.ApiKey}");
+        if (!string.IsNullOrWhiteSpace(ep.ApiKey))
+        {
+            var key = ep.ApiKey.Trim();
+            if (key.Any(char.IsControl))
+            {
+                _http.Dispose();
+                throw new InvalidDataException("The API key contains a line break or control character.");
+            }
+            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        }
     }
 
     private readonly object _contextGate = new();
@@ -182,6 +196,21 @@ public sealed class LlmClient : IDisposable
             _contextWindowTried = true;
         }
         return window;
+    }
+
+    internal async Task<string[]> ListModelsAsync(CancellationToken ct)
+    {
+        using var response = await _http.GetAsync($"{_ep.BaseUrl}/models", ct);
+        if (!response.IsSuccessStatusCode)
+            throw new AgentException($"The provider returned HTTP {(int)response.StatusCode}. Check its API base URL and key.");
+        var root = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        return UnwrapModels(root)
+            .Select(model => TryString(model, "id", out var id) ? id : null)
+            .OfType<string>()
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private async Task<int?> FetchContextWindowAsync(CancellationToken ct)
@@ -214,8 +243,7 @@ public sealed class LlmClient : IDisposable
         {
             using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (!response.IsSuccessStatusCode) return null;
-            // Clone so the element stays valid after the response/document is disposed.
-            return (await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token)).Clone();
+            return await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
         catch (HttpRequestException) { return null; }
@@ -286,6 +314,26 @@ public sealed class LlmClient : IDisposable
         CancellationToken ct,
         string? reasoningEffort = "low")
     {
+        // A slow local model can generate for a long time. Bound silence, not
+        // total generation time, so a dead connection can't block every session.
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        idle.CancelAfter(StreamIdleTimeout);
+        try
+        {
+            return await ReadTurnAsync(messages, tools, onDelta, onReasoning, idle, reasoningEffort);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && idle.IsCancellationRequested)
+        {
+            throw new AgentException("The model stopped responding for three minutes. Check the server and try again.");
+        }
+    }
+
+    private static readonly TimeSpan StreamIdleTimeout = TimeSpan.FromMinutes(3);
+
+    private async Task<AssistantTurn> ReadTurnAsync(List<ChatMessage> messages, IReadOnlyList<ToolSpec> tools,
+        Action<string>? onDelta, Action<string>? onReasoning, CancellationTokenSource idle, string? reasoningEffort)
+    {
+        var ct = idle.Token;
         var sw = Stopwatch.StartNew(); // real wall time of the whole request
 
         var payload = new ChatRequest
@@ -296,20 +344,32 @@ public sealed class LlmClient : IDisposable
             StreamOptions = new StreamOptionsDto(), // final usage chunk: real token counts
             ToolChoice = tools.Count > 0 ? "auto" : null,
             Tools = tools.Count > 0 ? tools.Select(t => t.ToDto()).ToList() : null,
-            Messages = messages.Select(m => m.ToDto(_ep.AcceptsImages)).ToList(),
         };
 
+        // Large image histories should neither block the dispatcher nor allocate
+        // an extra UTF-16 copy of the complete request on each round.
+        var bytes = await Task.Run(() =>
+        {
+            payload.Messages.AddRange(messages.Select(m => m.ToDto(_ep.AcceptsImages)));
+            return JsonSerializer.SerializeToUtf8Bytes(payload, Json);
+        }, ct).ConfigureAwait(false);
         using var request = new HttpRequestMessage(HttpMethod.Post, _ep.BaseUrl + "/chat/completions")
         {
-            Content = new StringContent(JsonSerializer.Serialize(payload, Json), Encoding.UTF8, "application/json"),
+            Content = new ByteArrayContent(bytes),
         };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
         {
             string body;
-            try { body = await response.Content.ReadAsStringAsync(ct); }
-            catch { body = ""; }
+            try
+            {
+                using var error = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+                var buffer = new char[1024];
+                body = new string(buffer, 0, await error.ReadBlockAsync(buffer, ct));
+            }
+            catch (IOException) { body = ""; }
             throw new AgentException(
                 $"LLM endpoint ({_ep.BaseUrl}) returned HTTP {(int)response.StatusCode} — {Strings.Trunc(body, 300)}");
         }
@@ -321,25 +381,43 @@ public sealed class LlmClient : IDisposable
         var reasoning = new StringBuilder();
         var calls = new SortedDictionary<int, ToolCallBuilder>();
         int? completionTokens = null, promptTokens = null, totalTokens = null;
+        bool done = false;
+        string? finishReason = null;
+        bool jsonResponse = response.Content.Headers.ContentType?.MediaType == "application/json";
 
         string? line;
+        idle.CancelAfter(StreamIdleTimeout);
         while ((line = await reader.ReadLineAsync(ct)) != null)
         {
-            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
-            var data = line[5..].Trim();
+            idle.CancelAfter(StreamIdleTimeout);
+            string data;
+            if (line.StartsWith("data:", StringComparison.Ordinal)) data = line[5..].Trim();
+            else if (jsonResponse && line.TrimStart().StartsWith('{'))
+            {
+                // Some compatible servers ignore stream=true and return one message.
+                data = line + "\n" + await reader.ReadToEndAsync(ct);
+                done = true;
+            }
+            else continue;
             if (data.Length == 0) continue;
-            if (data == "[DONE]") break;
+            if (data == "[DONE]") { done = true; break; }
 
             JsonDocument doc;
             try { doc = JsonDocument.Parse(data); }
-            catch { continue; }
+            catch (JsonException) { throw new AgentException("The model sent malformed JSON in its response."); }
 
             using (doc)
             {
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new AgentException("Expected a chat completion object from the model.");
+                if (doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                {
+                    TryString(error, "message", out var message);
+                    throw new AgentException("Model error: " + Strings.Trunc(message ?? error.ToString(), 400));
+                }
                 // The usage chunk (stream_options.include_usage) arrives at the
                 // end with empty choices — read it before the choices guard.
-                if (completionTokens is null && promptTokens is null &&
-                    doc.RootElement.TryGetProperty("usage", out var usage) &&
+                if (doc.RootElement.TryGetProperty("usage", out var usage) &&
                     usage.ValueKind == JsonValueKind.Object)
                 {
                     // prompt_tokens anchors compaction's context accounting;
@@ -361,7 +439,11 @@ public sealed class LlmClient : IDisposable
                     continue;
 
                 var choice = choices[0];
-                if (!choice.TryGetProperty("delta", out var delta)) continue;
+                if (TryString(choice, "finish_reason", out var reason) && !string.IsNullOrEmpty(reason))
+                    finishReason = reason;
+                if (!choice.TryGetProperty("delta", out var delta) && !choice.TryGetProperty("message", out delta))
+                    continue;
+                if (delta.ValueKind != JsonValueKind.Object) continue;
 
                 if (TryString(delta, "content", out var text) && !string.IsNullOrEmpty(text))
                 {
@@ -382,11 +464,13 @@ public sealed class LlmClient : IDisposable
                 if (delta.TryGetProperty("tool_calls", out var toolCalls) &&
                     toolCalls.ValueKind == JsonValueKind.Array)
                 {
+                    int position = 0;
                     foreach (var tc in toolCalls.EnumerateArray())
                     {
                         int index = tc.TryGetProperty("index", out var ix) && ix.ValueKind == JsonValueKind.Number
                             ? ix.GetInt32()
-                            : calls.Count;
+                            : position;
+                        position++;
 
                         if (!calls.TryGetValue(index, out var builder))
                             calls[index] = builder = new ToolCallBuilder();
@@ -394,14 +478,18 @@ public sealed class LlmClient : IDisposable
                         if (tc.TryGetProperty("id", out var id) &&
                             id.ValueKind == JsonValueKind.String &&
                             !string.IsNullOrEmpty(id.GetString()))
+                        {
+                            if (builder.Id.Length > 0 && builder.Id != id.GetString())
+                                throw new AgentException("The model sent conflicting IDs for one tool call.");
                             builder.Id = id.GetString()!;
+                        }
 
                         if (tc.TryGetProperty("function", out var fn))
                         {
                             if (fn.TryGetProperty("name", out var nm) &&
                                 nm.ValueKind == JsonValueKind.String &&
                                 !string.IsNullOrEmpty(nm.GetString()))
-                                builder.Name = nm.GetString()!;
+                                builder.Name += nm.GetString();
 
                             if (fn.TryGetProperty("arguments", out var ar) &&
                                 ar.ValueKind == JsonValueKind.String)
@@ -412,10 +500,24 @@ public sealed class LlmClient : IDisposable
             }
         }
 
-        var result = calls.Values
-            .Where(b => !string.IsNullOrEmpty(b.Name))
-            .Select(b => new ToolCall(b.Id, b.Name, b.Arguments.ToString()))
-            .ToList();
+        ct.ThrowIfCancellationRequested();
+        if (!done && finishReason is null)
+            throw new AgentException("The model connection ended before the response was complete.");
+        if (finishReason is "length" or "content_filter" or "error")
+            throw new AgentException($"The model stopped before completing the response ({finishReason}).");
+        var answer = content.ToString();
+        if (calls.Count == 0 && (finishReason == "tool_calls" || string.IsNullOrWhiteSpace(answer)))
+            throw new AgentException("The model returned no answer or tool calls. Check the model and API base URL.");
+
+        var result = new List<ToolCall>(calls.Count);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var call in calls.Values)
+        {
+            if (string.IsNullOrWhiteSpace(call.Name)) throw new AgentException("The model omitted the tool name.");
+            var id = string.IsNullOrWhiteSpace(call.Id) ? $"call_{Guid.NewGuid():N}" : call.Id;
+            if (!ids.Add(id)) throw new AgentException("The model returned duplicate tool call IDs.");
+            result.Add(new ToolCall(id, call.Name, call.Arguments.ToString()));
+        }
 
         sw.Stop();
         TurnStats? stats = completionTokens is > 0 || promptTokens is > 0 || totalTokens is > 0
@@ -426,7 +528,7 @@ public sealed class LlmClient : IDisposable
             }
             : null;
 
-        return new AssistantTurn(content.ToString(), result, reasoning.ToString(), stats);
+        return new AssistantTurn(answer, result, reasoning.ToString(), stats);
     }
 
     public void Dispose() => _http.Dispose();
