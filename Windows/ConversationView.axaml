@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Glint.Windows"
              x:Class="Glint.Windows.ConversationView">
   <UserControl.Styles>
     <Style Selector="Expander.runActivity">
@@ -19,7 +20,7 @@
       </Setter>
     </Style>
     <Style Selector="ToggleButton.activityHeader">
-      <Setter Property="Foreground" Value="#A1B4C7"/>
+      <Setter Property="Foreground" Value="{DynamicResource ThemeMuted}"/>
       <Setter Property="FontSize" Value="13"/>
       <Setter Property="MinHeight" Value="22"/>
       <Setter Property="Cursor" Value="Hand"/>
@@ -31,7 +32,7 @@
               <Path x:Name="ActivityChevron" Width="10" Height="10"
                     HorizontalAlignment="Left" VerticalAlignment="Center"
                     Data="M 3,2 L 6,5 L 3,8" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.25"/>
-              <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}"
+              <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
                                 VerticalAlignment="Center"/>
             </Grid>
           </Border>
@@ -42,23 +43,24 @@
       <Setter Property="Data" Value="M 1.5,3.5 L 4.5,6.5 L 7.5,3.5"/>
     </Style>
     <Style Selector="ToggleButton.activityHeader:pointerover /template/ Border#ActivityHover, ToggleButton.activityHeader:focus-visible /template/ Border#ActivityHover">
-      <Setter Property="Background" Value="#172733"/>
+      <Setter Property="Background" Value="{DynamicResource ThemeButton}"/>
     </Style>
   </UserControl.Styles>
   <Grid RowDefinitions="Auto,*">
     <Grid x:Name="Header" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10"
           Margin="18,12,12,12" Background="Transparent">
       <Border Classes="signalTile" Width="32" Height="32">
-        <TextBlock Text="✦" FontSize="17.5" Foreground="#92EEFA"
+        <TextBlock Text="✦" FontSize="17.5" Foreground="{DynamicResource ThemeAccent}"
                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <TextBlock x:Name="Subtitle" Grid.Column="1" FontSize="17.5" FontWeight="SemiBold"
-                 Foreground="#ECF6FC" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                 Foreground="{DynamicResource ThemeText}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis"/>
       <TextBlock x:Name="ModelNotice" Grid.Column="1" FontSize="16" FontWeight="SemiBold"
-                 Foreground="#A1EAF1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                 Foreground="{DynamicResource ThemePrimary}" HorizontalAlignment="Left" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                  IsVisible="False" AutomationProperties.LiveSetting="Polite"/>
-      <Button x:Name="CopyButton" Grid.Column="2" Classes="action" Content="Copy" Click="OnCopyClick"/>
-      <Button Grid.Column="3" Classes="action" Content="✕" Click="OnCloseClick"
+      <Button x:Name="CopyButton" Grid.Column="2" Classes="action" Content="Copy" ContentTemplate="{x:Null}" Click="OnCopyClick"/>
+      <Button Grid.Column="3" Classes="action" Content="✕" ContentTemplate="{x:Null}" Click="OnCloseClick"
               AutomationProperties.Name="Close Glint"/>
     </Grid>
 
@@ -77,7 +79,7 @@
           <DoubleTransition Property="Opacity" Duration="0:0:0.16"/>
         </Transitions>
       </Grid.Transitions>
-      <Border Background="{StaticResource SessionSurfaceBrush}" IsHitTestVisible="False">
+      <Border Background="{DynamicResource ThemeBackground}" IsHitTestVisible="False">
         <Border.OpacityMask>
           <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
             <GradientStop Offset="0" Color="Transparent"/>
@@ -85,11 +87,11 @@
           </LinearGradientBrush>
         </Border.OpacityMask>
       </Border>
-      <Border Grid.Row="1" Background="{StaticResource SessionSurfaceBrush}" IsHitTestVisible="False"/>
-      <Border Grid.Row="1" Margin="16,6,16,14" CornerRadius="12" Background="#101E2A">
+      <Border Grid.Row="1" Background="{DynamicResource ThemeBackground}" IsHitTestVisible="False"/>
+      <Border Grid.Row="1" Margin="16,6,16,14" CornerRadius="12" Background="{DynamicResource ThemeSurface}">
         <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" Margin="12,7">
-          <TextBlock x:Name="EffortIcon" Grid.Row="1" Text="❯" FontSize="17.5" FontWeight="SemiBold"
-                     Foreground="#98ADBF" VerticalAlignment="Center"/>
+          <views:CopyableTextBlock x:Name="EffortIcon" Grid.Row="1" Text="❯" FontSize="17.5" FontWeight="SemiBold"
+                     Foreground="{DynamicResource ThemeMuted}" VerticalAlignment="Center"/>
           <TextBox x:Name="Prompt" Grid.Row="1" Grid.Column="1" Classes="composer"
                    FontSize="17.5" LineHeight="26" MaxHeight="135" AcceptsReturn="True" TextWrapping="Wrap"
                    ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="Ask a follow-up…"
@@ -101,14 +103,14 @@
                           HorizontalScrollBarVisibility="Disabled" IsVisible="False">
               <StackPanel Spacing="6">
                 <StackPanel x:Name="SteeringHost" IsVisible="False" Spacing="3">
-                  <TextBlock x:Name="SteeringStatus" FontSize="13" Foreground="#A1EAF1"
+                  <views:CopyableTextBlock x:Name="SteeringStatus" FontSize="13" Foreground="{DynamicResource ThemePrimary}"
                              AutomationProperties.LiveSetting="Polite"/>
                   <StackPanel x:Name="SteeringMessages" Spacing="3"/>
                 </StackPanel>
                 <StackPanel x:Name="QueueHost" Spacing="4" IsVisible="False">
                   <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock x:Name="QueueStatus" VerticalAlignment="Center" FontSize="13"
-                               Foreground="#A1B4C7" AutomationProperties.LiveSetting="Polite"/>
+                    <views:CopyableTextBlock x:Name="QueueStatus" VerticalAlignment="Center" FontSize="13"
+                               Foreground="{DynamicResource ThemeMuted}" AutomationProperties.LiveSetting="Polite"/>
                     <Button x:Name="ResumeQueueButton" Grid.Column="1" Classes="action" Content="Run next"
                             ToolTip.Tip="Resume queued messages"/>
                   </Grid>
@@ -117,7 +119,7 @@
               </StackPanel>
             </ScrollViewer>
             <WrapPanel x:Name="AttachmentList" Margin="0,0,0,6" ItemSpacing="6" LineSpacing="4" IsVisible="False"/>
-            <TextBlock x:Name="AttachmentError" Margin="0,0,0,4" FontSize="14" Foreground="#F6BAA7"
+            <views:CopyableTextBlock x:Name="AttachmentError" Margin="0,0,0,4" FontSize="14" Foreground="{DynamicResource ThemeWarning}"
                        TextWrapping="Wrap" IsVisible="False" AutomationProperties.LiveSetting="Polite"/>
           </StackPanel>
         </Grid>

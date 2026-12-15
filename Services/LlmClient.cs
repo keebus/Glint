@@ -21,6 +21,22 @@ public sealed record ToolCall(string Id, string Name, string Arguments);
 /// </summary>
 public sealed record TurnStats(int CompletionTokens, TimeSpan Elapsed)
 {
+    /// <summary>Server-reported input tokens of the request, when reported.</summary>
+    public int? PromptTokens { get; init; }
+
+    /// <summary>Server-reported total tokens of the request, when reported.</summary>
+    public int? TotalTokens { get; init; }
+
+    /// <summary>
+    /// Tokens the request occupied in the model's context window (input +
+    /// output), as last reported by the server — the anchor context
+    /// compaction measures against between rounds.
+    /// </summary>
+    public int? ActiveTokens =>
+        TotalTokens is > 0 ? TotalTokens
+        : PromptTokens is > 0 ? PromptTokens.Value + CompletionTokens
+        : null;
+
     /// <summary>Generated tokens per second of wall time.</summary>
     public double TokensPerSecond =>
         Elapsed.TotalSeconds > 0 ? CompletionTokens / Elapsed.TotalSeconds : 0;
@@ -87,10 +103,10 @@ public sealed class ChatMessage
     internal static ChatMessage UserContent(string text, IReadOnlyList<ImageAttachment> images) =>
         new("user", text, null, null, images);
 
-    internal ChatMessageDto ToDto() => new()
+    internal ChatMessageDto ToDto(bool acceptsImages) => new()
     {
         Role = Role,
-        Content = Images is { Count: > 0 } ? BuildContentParts(Content, Images) : Content,
+        Content = acceptsImages && Images is { Count: > 0 } ? BuildContentParts(Content, Images) : Content,
         ToolCallId = ToolCallId,
         ToolCalls = ToolCalls?.Select(c => new ToolCallDto
         {
@@ -115,7 +131,7 @@ public sealed class ChatMessage
 /// incremental tool-call assembly. Works with llama.cpp server, LM Studio,
 /// Ollama's OpenAI endpoint, etc.
 /// </summary>
-public sealed class LlmClient
+public sealed class LlmClient : IDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -124,6 +140,7 @@ public sealed class LlmClient
 
     private readonly HttpClient _http;
     private readonly EndpointInfo _ep;
+    internal EndpointInfo Endpoint => _ep;
 
     public LlmClient(EndpointInfo ep)
     {
@@ -139,20 +156,66 @@ public sealed class LlmClient
             _http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"Bearer {ep.ApiKey}");
     }
 
-    /// <summary>Reads context metadata when the endpoint exposes it.</summary>
+    private readonly object _contextGate = new();
+    private int? _contextWindow;
+    private bool _contextWindowTried;
+
+    /// <summary>
+    /// The model's declared context window, read from the endpoint's model
+    /// metadata when it exposes one (llama.cpp's <c>meta.n_ctx</c>, vLLM's
+    /// <c>max_model_len</c>, the <c>context_length</c> / <c>context_window</c>
+    /// fields hosted OpenAI-compatible APIs return, …). Queried once per
+    /// client and cached; null when the endpoint declares nothing. This is
+    /// the only context size compaction trusts — Glint never guesses one.
+    /// </summary>
     public async Task<int?> GetContextWindowAsync(CancellationToken ct)
+    {
+        lock (_contextGate)
+        {
+            if (_contextWindowTried) return _contextWindow;
+        }
+
+        var window = await FetchContextWindowAsync(ct);
+        lock (_contextGate)
+        {
+            _contextWindow = window;
+            _contextWindowTried = true;
+        }
+        return window;
+    }
+
+    private async Task<int?> FetchContextWindowAsync(CancellationToken ct)
+    {
+        // Single-model route first (llama.cpp answers here), then the list.
+        if (await FetchModelJsonAsync($"{_ep.BaseUrl}/models/{Uri.EscapeDataString(_ep.Model)}", ct)
+            is { } single && ReadContextTokens(UnwrapModel(single)) is { } declared)
+            return declared;
+
+        if (await FetchModelJsonAsync($"{_ep.BaseUrl}/models", ct) is { } list)
+        {
+            foreach (var entry in UnwrapModels(list))
+            {
+                if (entry.ValueKind == JsonValueKind.Object &&
+                    entry.TryGetProperty("id", out var id) &&
+                    id.ValueKind == JsonValueKind.String &&
+                    string.Equals(id.GetString(), _ep.Model, StringComparison.Ordinal) &&
+                    ReadContextTokens(entry) is { } listed)
+                    return listed;
+            }
+        }
+        return null;
+    }
+
+    private async Task<JsonElement?> FetchModelJsonAsync(string url, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
-            var url = $"{_ep.BaseUrl}/models/{Uri.EscapeDataString(_ep.Model)}";
             using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (!response.IsSuccessStatusCode) return null;
-
-            var metadata = await response.Content.ReadFromJsonAsync<ModelMetadata>(timeout.Token);
-            return metadata is { Context.Tokens: > 0 } && metadata.Id == _ep.Model
-                ? metadata.Context.Tokens : null;
+            // Clone so the element stays valid after the response/document is disposed.
+            return (await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token)).Clone();
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
         catch (HttpRequestException) { return null; }
@@ -160,9 +223,60 @@ public sealed class LlmClient
         catch (IOException) { return null; }
     }
 
-    private sealed record ModelMetadata(string? Id,
-        [property: JsonPropertyName("meta")] ModelContext? Context);
-    private sealed record ModelContext([property: JsonPropertyName("n_ctx")] int? Tokens);
+    private static JsonElement UnwrapModel(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object &&
+        root.TryGetProperty("data", out var data) &&
+        data.ValueKind == JsonValueKind.Object
+            ? data : root;
+
+    private static IEnumerable<JsonElement> UnwrapModels(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object &&
+            root.TryGetProperty("data", out var data) &&
+            data.ValueKind == JsonValueKind.Array)
+            return data.EnumerateArray();
+        return [];
+    }
+
+    /// <summary>
+    /// Reads a declared context size from one model-metadata object, in
+    /// precedence order: the window fields hosted APIs advertise, then
+    /// llama.cpp's <c>meta.n_ctx</c>, then an OpenCode-style
+    /// <c>limit.context</c> / <c>limit.input</c> (input capped by context).
+    /// </summary>
+    private static int? ReadContextTokens(JsonElement model)
+    {
+        if (model.ValueKind != JsonValueKind.Object) return null;
+        foreach (var name in new[]
+                 {
+                     "context_length", "context_window", "max_context_length",
+                     "max_context_window", "max_model_len", "n_ctx",
+                     "context_tokens", "max_context_tokens",
+                 })
+            if (ReadTokenField(model, name) is { } tokens) return tokens;
+
+        if (model.TryGetProperty("meta", out var meta) &&
+            meta.ValueKind == JsonValueKind.Object)
+            foreach (var name in new[] { "n_ctx", "context_length", "context_window" })
+                if (ReadTokenField(meta, name) is { } tokens) return tokens;
+
+        if (model.TryGetProperty("limit", out var limit) &&
+            limit.ValueKind == JsonValueKind.Object)
+        {
+            var context = ReadTokenField(limit, "context");
+            var input = ReadTokenField(limit, "input");
+            return context is not null && input is not null ? Math.Min(context.Value, input.Value)
+                : context ?? input;
+        }
+        return null;
+    }
+
+    private static int? ReadTokenField(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt32(out var tokens) && tokens > 0
+            ? tokens : null;
 
     public async Task<AssistantTurn> ChatAsync(
         List<ChatMessage> messages,
@@ -170,7 +284,7 @@ public sealed class LlmClient
         Action<string>? onDelta,
         Action<string>? onReasoning,
         CancellationToken ct,
-        string reasoningEffort = "low")
+        string? reasoningEffort = "low")
     {
         var sw = Stopwatch.StartNew(); // real wall time of the whole request
 
@@ -182,7 +296,7 @@ public sealed class LlmClient
             StreamOptions = new StreamOptionsDto(), // final usage chunk: real token counts
             ToolChoice = tools.Count > 0 ? "auto" : null,
             Tools = tools.Count > 0 ? tools.Select(t => t.ToDto()).ToList() : null,
-            Messages = messages.Select(m => m.ToDto()).ToList(),
+            Messages = messages.Select(m => m.ToDto(_ep.AcceptsImages)).ToList(),
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _ep.BaseUrl + "/chat/completions")
@@ -206,7 +320,7 @@ public sealed class LlmClient
         var content = new StringBuilder();
         var reasoning = new StringBuilder();
         var calls = new SortedDictionary<int, ToolCallBuilder>();
-        int? completionTokens = null;
+        int? completionTokens = null, promptTokens = null, totalTokens = null;
 
         string? line;
         while ((line = await reader.ReadLineAsync(ct)) != null)
@@ -224,13 +338,21 @@ public sealed class LlmClient
             {
                 // The usage chunk (stream_options.include_usage) arrives at the
                 // end with empty choices — read it before the choices guard.
-                if (completionTokens is null &&
+                if (completionTokens is null && promptTokens is null &&
                     doc.RootElement.TryGetProperty("usage", out var usage) &&
-                    usage.ValueKind == JsonValueKind.Object &&
-                    usage.TryGetProperty("completion_tokens", out var ctok) &&
-                    ctok.ValueKind == JsonValueKind.Number)
+                    usage.ValueKind == JsonValueKind.Object)
                 {
-                    completionTokens = ctok.GetInt32();
+                    // prompt_tokens anchors compaction's context accounting;
+                    // completion_tokens drives the tok/s footer.
+                    if (usage.TryGetProperty("completion_tokens", out var ctok) &&
+                        ctok.ValueKind == JsonValueKind.Number && ctok.TryGetInt32(out var c))
+                        completionTokens = c;
+                    if (usage.TryGetProperty("prompt_tokens", out var ptok) &&
+                        ptok.ValueKind == JsonValueKind.Number && ptok.TryGetInt32(out var p))
+                        promptTokens = p;
+                    if (usage.TryGetProperty("total_tokens", out var ttok) &&
+                        ttok.ValueKind == JsonValueKind.Number && ttok.TryGetInt32(out var t))
+                        totalTokens = t;
                 }
 
                 if (!doc.RootElement.TryGetProperty("choices", out var choices) ||
@@ -296,12 +418,18 @@ public sealed class LlmClient
             .ToList();
 
         sw.Stop();
-        TurnStats? stats = completionTokens is int n && n > 0
-            ? new TurnStats(n, sw.Elapsed)
+        TurnStats? stats = completionTokens is > 0 || promptTokens is > 0 || totalTokens is > 0
+            ? new TurnStats(completionTokens ?? 0, sw.Elapsed)
+            {
+                PromptTokens = promptTokens is > 0 ? promptTokens : null,
+                TotalTokens = totalTokens is > 0 ? totalTokens : null,
+            }
             : null;
 
         return new AssistantTurn(content.ToString(), result, reasoning.ToString(), stats);
     }
+
+    public void Dispose() => _http.Dispose();
 
     private static bool TryString(JsonElement obj, string property, out string? value)
     {
@@ -329,7 +457,7 @@ public sealed class LlmClient
 sealed class ChatRequest
 {
     [JsonPropertyName("model")] public string Model { get; init; } = "";
-    [JsonPropertyName("reasoning_effort")] public string ReasoningEffort { get; init; } = "low"; // set per-request
+    [JsonPropertyName("reasoning_effort")] public string? ReasoningEffort { get; init; } // set per-request
     [JsonPropertyName("messages")] public List<ChatMessageDto> Messages { get; init; } = new();
     [JsonPropertyName("tools")] public List<ToolSpecDto>? Tools { get; init; }
     [JsonPropertyName("tool_choice")] public string? ToolChoice { get; init; }

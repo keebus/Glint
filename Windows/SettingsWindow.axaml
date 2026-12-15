@@ -1,28 +1,31 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Glint.Windows"
+        xmlns:local="using:Glint.Windows"
         x:Class="Glint.Windows.SettingsWindow"
         x:CompileBindings="False"
         Title="Glint Settings" Icon="avares://Glint/Assets/Glint.ico"
         Width="800" Height="685" MinWidth="610" MinHeight="460"
-        WindowStartupLocation="CenterScreen" Background="#111923">
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource ThemeSettingsBackground}"
+        Foreground="{DynamicResource ThemeSettingsText}">
   <Window.Styles>
-    <Style Selector="TextBlock.muted">
-      <Setter Property="Foreground" Value="#A5B6C7"/>
+    <Style Selector=":is(TextBlock).muted">
+      <Setter Property="Foreground" Value="{DynamicResource ThemeSettingsMuted}"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
-    <Style Selector="TextBlock.field">
+    <Style Selector=":is(TextBlock).field">
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Margin" Value="0,6,0,0"/>
     </Style>
     <Style Selector="Border.group">
-      <Setter Property="Background" Value="#192531"/>
-      <Setter Property="BorderBrush" Value="#293B4B"/>
+      <Setter Property="Background" Value="{DynamicResource ThemeSettingsGroup}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource ThemeSettingsBorder}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="CornerRadius" Value="12"/>
       <Setter Property="Padding" Value="14"/>
     </Style>
     <Style Selector="Border.field">
-      <Setter Property="Background" Value="#111B25"/>
+      <Setter Property="Background" Value="{DynamicResource ThemeSettingsField}"/>
       <Setter Property="CornerRadius" Value="5"/>
     </Style>
     <Style Selector="ListBoxItem">
@@ -31,37 +34,64 @@
     </Style>
   </Window.Styles>
 
-  <Grid ColumnDefinitions="186,*" Background="#111923">
-    <Border Background="#1B2837" BorderBrush="#2D4052" BorderThickness="0,0,1,0">
+  <Grid ColumnDefinitions="186,*" Background="{DynamicResource ThemeSettingsBackground}">
+    <Border Background="{DynamicResource ThemeSettingsSidebar}" BorderBrush="{DynamicResource ThemeSettingsDivider}" BorderThickness="0,0,1,0">
       <StackPanel Margin="14,24" Spacing="16">
-        <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold" Margin="9,0"/>
+        <views:CopyableTextBlock Text="Settings" FontSize="20" FontWeight="SemiBold" Margin="9,0"/>
         <ListBox x:Name="Navigation" SelectedIndex="0" Background="Transparent"
                  SelectionChanged="OnPanelChanged" AutomationProperties.Name="Settings panels">
-          <ListBoxItem>
+          <ListBoxItem x:Name="AppearanceNav">
             <StackPanel Orientation="Horizontal" Spacing="10">
-              <Border Width="26" Height="26" CornerRadius="7" Background="#216380">
+              <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ThemeNavAppearance}">
                 <PathIcon Width="15" Height="15" Foreground="White"
-                          Data="M3,4 H21 V10 H3 Z M3,14 H21 V20 H3 Z M6,6 H8 V8 H6 Z M6,16 H8 V18 H6 Z"/>
+                          Data="M12,2 A10,10 0 1 0 22,12 H12 Z M15,2 V9 H22 A8,8 0 0 0 15,2 Z"/>
               </Border>
-              <TextBlock Text="Providers" VerticalAlignment="Center"/>
+              <views:CopyableTextBlock Text="Appearance" VerticalAlignment="Center"/>
             </StackPanel>
           </ListBoxItem>
-          <ListBoxItem>
+          <ListBoxItem x:Name="ToolsNav">
             <StackPanel Orientation="Horizontal" Spacing="10">
-              <Border Width="26" Height="26" CornerRadius="7" Background="#43569F">
-                <PathIcon Width="16" Height="16" Foreground="White"
-                          Data="M12,1 L15,9 L23,12 L15,15 L12,23 L9,15 L1,12 L9,9 Z"/>
-              </Border>
-              <TextBlock Text="Models" VerticalAlignment="Center"/>
-            </StackPanel>
-          </ListBoxItem>
-          <ListBoxItem>
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Border Width="26" Height="26" CornerRadius="7" Background="#356B61">
+              <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ThemeNavTools}">
                 <PathIcon Width="16" Height="16" Foreground="White"
                           Data="M2,5 H8 V2 H11 V5 H22 V8 H11 V11 H8 V8 H2 Z M2,16 H14 V13 H17 V16 H22 V19 H17 V22 H14 V19 H2 Z"/>
               </Border>
-              <TextBlock Text="Tools" VerticalAlignment="Center"/>
+              <views:CopyableTextBlock Text="Tools" VerticalAlignment="Center"/>
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem x:Name="ProvidersNav">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ThemeNavProviders}">
+                <PathIcon Width="15" Height="15" Foreground="White"
+                          Data="M3,4 H21 V10 H3 Z M3,14 H21 V20 H3 Z M6,6 H8 V8 H6 Z M6,16 H8 V18 H6 Z"/>
+              </Border>
+              <views:CopyableTextBlock Text="Providers" VerticalAlignment="Center"/>
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem x:Name="ModelsNav">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ThemeNavModels}">
+                <PathIcon Width="16" Height="16" Foreground="White"
+                          Data="M12,1 L15,9 L23,12 L15,15 L12,23 L9,15 L1,12 L9,9 Z"/>
+              </Border>
+              <views:CopyableTextBlock Text="Models" VerticalAlignment="Center"/>
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem x:Name="SpecialistsNav" AutomationProperties.Name="Specialists">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ThemeNavSpecialists}">
+                <PathIcon Width="15" Height="15" Foreground="White"
+                          Data="M2,2 H10 V10 H2 Z M14,2 H22 V10 H14 Z M8,16 H16 V23 H8 Z M5,10 H7 V12 H17 V10 H19 V14 H13 V16 H11 V14 H5 Z"/>
+              </Border>
+              <views:CopyableTextBlock Text="Specialists" VerticalAlignment="Center"/>
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem x:Name="SkillsNav" AutomationProperties.Name="Skills">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ThemeNavModels}">
+                <PathIcon Width="15" Height="15" Foreground="White"
+                          Data="M2,4 H10 L12,6 L14,4 H22 V20 H14 L12,22 L10,20 H2 Z M4,6 V18 H9 L11,19 V8 L9,6 Z M15,6 L13,8 V19 L15,18 H20 V6 Z"/>
+              </Border>
+              <views:CopyableTextBlock Text="Skills" VerticalAlignment="Center"/>
             </StackPanel>
           </ListBoxItem>
         </ListBox>
@@ -71,34 +101,71 @@
     <Grid Grid.Column="1" RowDefinitions="*,Auto">
       <ScrollViewer x:Name="PanelScroll" HorizontalScrollBarVisibility="Disabled">
         <Grid Margin="24,20,24,12">
-          <StackPanel x:Name="ProvidersPanel" Spacing="12">
+          <StackPanel x:Name="AppearancePanel" Spacing="12">
             <StackPanel Spacing="4">
-              <TextBlock Text="Providers" FontSize="25" FontWeight="SemiBold"/>
-              <TextBlock Classes="muted" Text="Configure local or hosted OpenAI-compatible endpoints."/>
+              <views:CopyableTextBlock Text="Appearance" FontSize="25" FontWeight="SemiBold"/>
+              <views:CopyableTextBlock Classes="muted" Text="Choose a theme or customize its colors."/>
+            </StackPanel>
+            <Border Classes="group">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <ComboBox x:Name="ThemePreset" HorizontalAlignment="Stretch"
+                            ItemTemplate="{StaticResource CopyableCaption}"
+                            AutomationProperties.Name="Theme preset"/>
+                  <Button Grid.Column="1" Content="Reset colors" Click="OnResetColors"/>
+                </Grid>
+                <Border x:Name="ThemePreview" Padding="12" CornerRadius="8" BorderThickness="1"
+                        AutomationProperties.Name="Theme preview">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="3">
+                      <views:CopyableTextBlock x:Name="PreviewTitle" Text="Glint" FontWeight="SemiBold"/>
+                      <views:CopyableTextBlock x:Name="PreviewDetail" Text="Reply ready"/>
+                    </StackPanel>
+                    <Border x:Name="PreviewAccent" Grid.Column="1" Padding="10,5" CornerRadius="5"
+                            VerticalAlignment="Center">
+                      <views:CopyableTextBlock x:Name="PreviewAccentText" Text="Accent" FontWeight="SemiBold"/>
+                    </Border>
+                  </Grid>
+                </Border>
+              </StackPanel>
+            </Border>
+            <Border Classes="group">
+              <StackPanel Spacing="8">
+                <views:CopyableTextBlock Text="Colors" FontWeight="SemiBold"/>
+                <views:CopyableTextBlock Classes="muted" Text="Click a color square to open the picker, or enter hex values such as #0E171F."/>
+                <StackPanel x:Name="ThemeColors" Spacing="5"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="ProvidersPanel" Spacing="12" IsVisible="False">
+            <StackPanel Spacing="4">
+              <views:CopyableTextBlock Text="Providers" FontSize="25" FontWeight="SemiBold"/>
+              <views:CopyableTextBlock Classes="muted" Text="Configure local or hosted OpenAI-compatible endpoints."/>
             </StackPanel>
             <Border Classes="group">
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="Configured providers" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <views:CopyableTextBlock Text="Configured providers" FontWeight="SemiBold" VerticalAlignment="Center"/>
                   <Button Grid.Column="1" Content="Add provider">
                     <Button.Flyout>
                       <MenuFlyout>
-                        <MenuItem Header="Local" Click="OnAddLocal"/>
-                        <MenuItem Header="OpenRouter" Click="OnAddOpenRouter"/>
-                        <MenuItem Header="Custom" Click="OnAddCustom"/>
+                        <MenuItem Header="Local" HeaderTemplate="{StaticResource CopyableCaption}" Click="OnAddLocal"/>
+                        <MenuItem Header="OpenRouter" HeaderTemplate="{StaticResource CopyableCaption}" Click="OnAddOpenRouter"/>
+                        <MenuItem Header="Custom" HeaderTemplate="{StaticResource CopyableCaption}" Click="OnAddCustom"/>
                       </MenuFlyout>
                     </Button.Flyout>
                   </Button>
                 </Grid>
-                <TextBlock x:Name="NoProviders" Classes="muted" Text="No providers configured."/>
+                <views:CopyableTextBlock x:Name="NoProviders" Classes="muted" Text="No providers configured."/>
                 <ListBox x:Name="ProviderList" Background="Transparent" MaxHeight="113"
                          AutoScrollToSelectedItem="True"
                          SelectionChanged="OnProviderSelected" AutomationProperties.Name="Configured providers">
                   <ListBox.ItemTemplate>
                     <DataTemplate>
                       <StackPanel>
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                        <TextBlock Text="{Binding BaseUrl}" Foreground="#A5B6C7" TextTrimming="CharacterEllipsis"/>
+                        <views:CopyableTextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                        <views:CopyableTextBlock Text="{Binding BaseUrl}" Foreground="{DynamicResource ThemeSettingsMuted}" TextTrimming="CharacterEllipsis"/>
                       </StackPanel>
                     </DataTemplate>
                   </ListBox.ItemTemplate>
@@ -107,25 +174,25 @@
             </Border>
             <Border x:Name="ProviderEditor" Classes="group" IsVisible="False">
               <StackPanel Spacing="6">
-                <TextBlock Classes="field" Text="Provider name"/>
+                <views:CopyableTextBlock Classes="field" Text="Provider name"/>
                 <Border Classes="field">
                   <TextBox x:Name="ProviderNameBox" Text="{Binding Name, Mode=TwoWay}" AutomationProperties.Name="Provider name"/>
                 </Border>
-                <TextBlock Classes="field" Text="API base URL"/>
+                <views:CopyableTextBlock Classes="field" Text="API base URL"/>
                 <Border Classes="field">
                   <TextBox Text="{Binding BaseUrl, Mode=TwoWay}" Watermark="https://example.com/v1"
                            AutomationProperties.Name="API base URL"/>
                 </Border>
                 <StackPanel Spacing="6" IsVisible="{Binding IsLocal}">
-                  <TextBlock Classes="field" Text="Launch command (optional)"/>
+                  <views:CopyableTextBlock Classes="field" Text="Launch command (optional)"/>
                   <Border Classes="field">
                     <TextBox Text="{Binding LaunchCommand, Mode=TwoWay}"
                              Watermark="{Binding LaunchHint}"
                              AutomationProperties.Name="Launch command"/>
                   </Border>
-                  <TextBlock Classes="muted" Text="Glint asks before running this command if the local API is offline."/>
+                  <views:CopyableTextBlock Classes="muted" Text="Glint asks before running this command if the local API is offline."/>
                 </StackPanel>
-                <TextBlock Classes="field" Text="API key (optional)"/>
+                <views:CopyableTextBlock Classes="field" Text="API key (optional)"/>
                 <Border Classes="field">
                   <TextBox Text="{Binding NewKey, Mode=TwoWay}" PasswordChar="●" Watermark="{Binding KeyHint}"
                            AutomationProperties.Name="API key"/>
@@ -139,15 +206,18 @@
           </StackPanel>
 
           <StackPanel x:Name="ModelsPanel" Spacing="12" IsVisible="False">
-            <StackPanel Spacing="4">
-              <TextBlock Text="Models" FontSize="25" FontWeight="SemiBold"/>
-              <TextBlock Classes="muted" Text="Add model IDs for your providers and choose the default for new sessions."/>
-            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <StackPanel Spacing="4">
+                <views:CopyableTextBlock Text="Models" FontSize="25" FontWeight="SemiBold"/>
+                <views:CopyableTextBlock Classes="muted" Text="Add models and choose the default for new sessions."/>
+              </StackPanel>
+              <Button Grid.Column="1" Content="Specialists" Click="OnOpenSpecialists" VerticalAlignment="Top"/>
+            </Grid>
             <Border Classes="group">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                 <StackPanel Spacing="3">
-                  <TextBlock Text="Default model" FontWeight="SemiBold"/>
-                  <TextBlock x:Name="DefaultModelLabel" Classes="muted"/>
+                  <views:CopyableTextBlock Text="Default model" FontWeight="SemiBold"/>
+                  <views:CopyableTextBlock x:Name="DefaultModelLabel" Classes="muted"/>
                 </StackPanel>
                 <Button x:Name="UseFallbackButton" Grid.Column="1" Content="Use automatic" Click="OnUseFallback"
                         AutomationProperties.Name="Use OpenCode and environment settings"/>
@@ -156,19 +226,22 @@
             <Border Classes="group">
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="Configured models" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <views:CopyableTextBlock Text="Configured models" FontWeight="SemiBold" VerticalAlignment="Center"/>
                   <Button x:Name="AddModelButton" Grid.Column="1" Content="Add model" Click="OnAddModel"/>
                 </Grid>
-                <TextBlock x:Name="NoModels" Classes="muted"/>
+                <views:CopyableTextBlock x:Name="NoModels" Classes="muted"/>
                 <ListBox x:Name="ModelList" Background="Transparent" MaxHeight="108"
                          AutoScrollToSelectedItem="True"
                          SelectionChanged="OnModelSelected" AutomationProperties.Name="Configured models">
                   <ListBox.ItemTemplate>
                     <DataTemplate>
-                      <StackPanel>
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                        <TextBlock Text="{Binding Provider.Name}" Foreground="#A5B6C7" TextTrimming="CharacterEllipsis"/>
-                      </StackPanel>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel>
+                          <views:CopyableTextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                          <views:CopyableTextBlock Text="{Binding Provider.Name}" Foreground="{DynamicResource ThemeSettingsMuted}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <views:CopyableTextBlock Grid.Column="1" Text="{Binding CapabilityLabel}" Classes="muted" VerticalAlignment="Center"/>
+                      </Grid>
                     </DataTemplate>
                   </ListBox.ItemTemplate>
                 </ListBox>
@@ -176,24 +249,58 @@
             </Border>
             <Border x:Name="ModelEditor" Classes="group" IsVisible="False">
               <StackPanel Spacing="6">
-                <TextBlock Classes="field" Text="Model name"/>
+                <views:CopyableTextBlock Classes="field" Text="Model name"/>
                 <Border Classes="field">
                   <TextBox x:Name="ModelNameBox" Text="{Binding Name, Mode=TwoWay}" AutomationProperties.Name="Model name"/>
                 </Border>
-                <TextBlock Classes="field" Text="Provider"/>
+                <views:CopyableTextBlock Classes="field" Text="Provider"/>
                 <ComboBox x:Name="ModelProviderBox" SelectedItem="{Binding Provider, Mode=TwoWay}"
                           AutomationProperties.Name="Model provider" HorizontalAlignment="Stretch">
                   <ComboBox.ItemTemplate>
                     <DataTemplate>
-                      <TextBlock Text="{Binding Name}"/>
+                      <views:CopyableTextBlock Text="{Binding Name}"/>
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
-                <TextBlock Classes="field" Text="API model ID"/>
+                <views:CopyableTextBlock Classes="field" Text="API model ID"/>
                 <Border Classes="field">
                   <TextBox Text="{Binding ModelId, Mode=TwoWay}" Watermark="Enter the ID your provider expects"
                            AutomationProperties.Name="API model ID"/>
                 </Border>
+                <views:CopyableTextBlock Classes="field" Text="Declared context (tokens, optional)"/>
+                <Border Classes="field">
+                  <TextBox Text="{Binding ContextTokensText, Mode=TwoWay}" Watermark="Leave blank to use the endpoint's declared limit"
+                           AutomationProperties.Name="Declared context tokens"/>
+                </Border>
+                <views:CopyableTextBlock Classes="muted" Text="The model's maximum context size. Glint compacts older conversation into a summary before the context reaches it; leave blank when the provider declares the limit itself."/>
+                <CheckBox Content="Accepts images and screenshots" IsChecked="{Binding AcceptsImages, Mode=TwoWay}"/>
+                <views:CopyableTextBlock Classes="field" Text="Thinking efforts"/>
+                <ItemsControl ItemsSource="{Binding EffortLevels}" AutomationProperties.Name="Thinking efforts">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Spacing="6"/>
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Grid ColumnDefinitions="28,*,116" ColumnSpacing="8">
+                        <views:CopyableTextBlock Text="{Binding Shortcut}" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" Classes="field">
+                          <TextBox Text="{Binding Name, Mode=TwoWay}" AutomationProperties.Name="{Binding FieldLabel}"/>
+                        </Border>
+                        <Button Grid.Column="2" Content="{Binding DefaultLabel}" HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" IsEnabled="{Binding CanSetDefault}"
+                                AutomationProperties.Name="{Binding DefaultActionLabel}" Click="OnSetDefaultEffort"/>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <views:CopyableTextBlock Classes="field" Text="Delegated specialty (optional)"/>
+                <Border Classes="field">
+                  <TextBox x:Name="ModelSpecialtyBox" Text="{Binding Specialty, Mode=TwoWay}" Watermark="For example, read charts and screenshots"
+                           AutomationProperties.Name="Model specialty"/>
+                </Border>
+                <views:CopyableTextBlock Classes="muted" Text="Describe when Glint should delegate to this model. Clear the field to remove it from Specialists."/>
                 <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
                   <Button x:Name="SetDefaultButton" Content="Set as default" Click="OnSetDefault"/>
                   <Button Grid.Column="1" Content="Remove model" Click="OnRemoveModel"/>
@@ -201,19 +308,130 @@
               </StackPanel>
             </Border>
           </StackPanel>
-          <StackPanel x:Name="ToolsPanel" Spacing="12" IsVisible="False">
+          <StackPanel x:Name="SpecialistsPanel" Spacing="12" IsVisible="False">
             <StackPanel Spacing="4">
-              <TextBlock Text="Tools" FontSize="25" FontWeight="SemiBold"/>
-              <TextBlock Classes="muted" Text="Choose which tools the agent can use. Saved changes apply to the next request."/>
+              <views:CopyableTextBlock Text="Specialists" FontSize="25" FontWeight="SemiBold"/>
+              <views:CopyableTextBlock Classes="muted" Text="Glint can hand off a task to one specialist at a time and resume when it returns."/>
             </StackPanel>
+            <Border Classes="group">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Spacing="3">
+                    <views:CopyableTextBlock Text="Dexter-1 0.8B" FontSize="17" FontWeight="SemiBold"/>
+                    <views:CopyableTextBlock Classes="muted" Text="Mouse gestures in desktop and browser windows."/>
+                  </StackPanel>
+                  <ToggleSwitch x:Name="DexterToggle" Grid.Column="1" OnContent="On" OffContent="Off"
+                                AutomationProperties.Name="Enable Dexter mouse gestures" VerticalAlignment="Center"/>
+                </Grid>
+                <views:CopyableTextBlock Text="WebSocket URL" Classes="field"/>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <Border Classes="field">
+                    <TextBox x:Name="DexterUrlBox" Watermark="ws://127.0.0.1:8765/ws"
+                             AutomationProperties.Name="Dexter-1 WebSocket URL"/>
+                  </Border>
+                  <Button Grid.Column="1" Content="Use local address" Click="OnUseLocalDexter"/>
+                </Grid>
+                <views:CopyableTextBlock Text="API key (optional)" Classes="field"/>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <Border Classes="field">
+                    <local:ApiKeyTextBox x:Name="DexterKeyBox" PasswordChar="●" AutomationProperties.Name="Dexter-1 API key"/>
+                  </Border>
+                  <Button x:Name="ClearDexterKeyButton" Grid.Column="1" Content="Clear key" Click="OnClearDexterKey"/>
+                </Grid>
+                <views:CopyableTextBlock x:Name="DexterAvailability" Classes="muted"/>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="TestDexterButton" Content="Test connection" Click="OnTestDexter"/>
+                  <Button Content="Server setup guide" Click="OnDexterDocs"/>
+                </StackPanel>
+                <views:CopyableTextBlock x:Name="DexterTestResult" Classes="muted" IsVisible="False" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </Border>
+            <Border Classes="group">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Spacing="3">
+                    <views:CopyableTextBlock Text="Model delegation" FontSize="17" FontWeight="SemiBold"/>
+                    <views:CopyableTextBlock Classes="muted" Text="Send focused tasks to models with a specialty. Image-capable specialists can inspect attachments and screenshots."/>
+                  </StackPanel>
+                  <ToggleSwitch x:Name="DelegationToggle" Grid.Column="1" OnContent="On" OffContent="Off"
+                                AutomationProperties.Name="Enable model delegation" VerticalAlignment="Center"/>
+                </Grid>
+                <views:CopyableTextBlock x:Name="NoSpecialists" Classes="muted" Text="Add a delegated specialty to a configured model to list it here."/>
+                <ItemsControl x:Name="SpecialistList" AutomationProperties.Name="Configured specialists">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Classes="customContent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,2"
+                              CommandParameter="{Binding}" Click="OnEditSpecialist" AutomationProperties.Name="{Binding Name}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                          <StackPanel>
+                            <views:CopyableTextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <views:CopyableTextBlock Text="{Binding Specialty}" Classes="muted" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                          </StackPanel>
+                          <views:CopyableTextBlock Grid.Column="1" Text="{Binding InputLabel}" Classes="muted" VerticalAlignment="Center"/>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Content="Manage models" Click="OnOpenModels"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+          <StackPanel x:Name="SkillsPanel" Spacing="12" IsVisible="False">
+            <StackPanel Spacing="4">
+              <views:CopyableTextBlock Text="Skills" FontSize="25" FontWeight="SemiBold"/>
+              <views:CopyableTextBlock Classes="muted" Text="Save reusable instructions and call them from any Glint conversation."/>
+            </StackPanel>
+            <Border Classes="group">
+              <StackPanel Spacing="8">
+                <views:CopyableTextBlock Text="Root skills" FontSize="17" FontWeight="SemiBold"/>
+                <views:CopyableTextBlock Text="Create a skill" FontWeight="SemiBold"/>
+                <views:CopyableTextBlock Classes="muted" Text="Prompt Glint with “Create a skill called …” and describe what it should do."/>
+                <views:CopyableTextBlock Text="Delete a skill" FontWeight="SemiBold"/>
+                <views:CopyableTextBlock Classes="muted" Text="Prompt Glint with “Delete the skill …” and give its exact name."/>
+              </StackPanel>
+            </Border>
+            <Border Classes="group">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <views:CopyableTextBlock Text="User skills" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <Button Grid.Column="1" Content="Refresh" Click="OnRefreshUserSkills"/>
+                </Grid>
+                <views:CopyableTextBlock x:Name="NoUserSkills" Classes="muted" Text="No user skills saved yet."/>
+                <ListBox x:Name="UserSkillList" Background="Transparent" MaxHeight="170"
+                         SelectionChanged="OnUserSkillSelected" AutomationProperties.Name="Saved user skills">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel>
+                        <views:CopyableTextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                        <views:CopyableTextBlock Text="{Binding Description}" Classes="muted"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <Border x:Name="UserSkillPreview" Classes="field" IsVisible="False">
+                  <TextBox x:Name="UserSkillText" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="270"
+                           AutomationProperties.Name="Selected skill instructions"/>
+                </Border>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+          <StackPanel x:Name="ToolsPanel" Spacing="12" IsVisible="False">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <StackPanel Spacing="4">
+                <views:CopyableTextBlock Text="Tools" FontSize="25" FontWeight="SemiBold"/>
+                <views:CopyableTextBlock Classes="muted" Text="Choose which tools the agent can use. Saved changes apply to the next request."/>
+              </StackPanel>
+              <Button Grid.Column="1" Content="Specialists" Click="OnOpenSpecialists" VerticalAlignment="Top"/>
+            </Grid>
             <Border Classes="group" Padding="14,4">
               <ItemsControl x:Name="ToolList">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="0,8">
                       <StackPanel Spacing="3" VerticalAlignment="Center" ToolTip.Tip="{Binding Description}">
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                        <TextBlock Classes="muted" Text="{Binding Description}" MaxLines="2"
+                        <views:CopyableTextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                        <views:CopyableTextBlock Classes="muted" Text="{Binding Description}" MaxLines="2"
                                    TextTrimming="CharacterEllipsis"/>
                       </StackPanel>
                       <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsEnabled, Mode=TwoWay}"
@@ -227,10 +445,10 @@
           </StackPanel>
         </Grid>
       </ScrollViewer>
-      <Border Grid.Row="1" BorderBrush="#2D4052" BorderThickness="0,1,0,0"
-              Background="#151F2B" Padding="20,12">
+      <Border Grid.Row="1" BorderBrush="{DynamicResource ThemeSettingsDivider}" BorderThickness="0,1,0,0"
+              Background="{DynamicResource ThemeSettingsFooter}" Padding="20,12">
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-          <TextBlock x:Name="Status" Foreground="#F6BEA4" TextWrapping="Wrap" Margin="0,0,8,0"
+          <views:CopyableTextBlock x:Name="Status" Foreground="{DynamicResource ThemeSettingsWarning}" TextWrapping="Wrap" Margin="0,0,8,0"
                      VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
           <Button Grid.Column="1" Content="Cancel" Click="OnCancel" IsCancel="True"/>
           <Button x:Name="SaveButton" Grid.Column="2" Content="Save changes" Classes="accent"

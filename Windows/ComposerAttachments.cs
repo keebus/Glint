@@ -53,7 +53,7 @@ internal sealed class ComposerAttachments
             return null;
         }
 
-        return new PromptSubmission(text, _attachments.ToArray());
+        return new PromptSubmission(text, _attachments.ToArray(), effort.SelectedLevel);
     }
 
     public void Clear()
@@ -225,7 +225,8 @@ internal sealed class ComposerAttachments
         _attachments.Add(attachment);
         var remove = new Button
         {
-            Content = $"✕  {Strings.Excerpt(attachment.Name, 60)}",
+            Content = $"✕  {attachment.Name}",
+            MaxWidth = 420,
             Classes = { "action" },
         };
         AutomationProperties.SetName(remove, $"Remove {attachment.Name}");

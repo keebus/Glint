@@ -6,6 +6,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 
 namespace Glint.Windows;
 
@@ -151,6 +152,14 @@ public static class MarkdownRenderer
             root.Children.Add(BuildParagraph(para.ToString(), paraStyle));
         }
 
+        return root;
+    }
+
+    internal static StackPanel RenderReply(string text, MarkdownStyle style)
+    {
+        var root = Render(text, style);
+        foreach (var block in root.GetVisualDescendants().OfType<MarkdownTextBlock>())
+            block.IsAssistantReply = true;
         return root;
     }
 
@@ -359,11 +368,13 @@ public static class MarkdownRenderer
 
             var marker = NewText(style);
             marker.Text = item.Marker;
+            if (panel.Children.Count > 0) marker.CopySeparator = "\n";
             marker.Foreground = style.LinkForeground;
             marker.FontWeight = FontWeight.SemiBold;
             Grid.SetColumn(marker, 0);
 
             var content = NewText(style);
+            content.CopySeparator = " ";
             AppendInlines(content, item.Content, style);
             Grid.SetColumn(content, 1);
 
@@ -392,6 +403,7 @@ public static class MarkdownRenderer
         for (int c = 0; c < cols; c++)
         {
             var cell = NewText(style);
+            if (c > 0) cell.CopySeparator = "\t";
             cell.FontWeight = FontWeight.SemiBold;
             cell.Margin = new Thickness(6, 3);
             AppendInlines(cell, c < rows[0].Length ? rows[0][c] : "", style);
@@ -419,6 +431,7 @@ public static class MarkdownRenderer
             for (int c = 0; c < cols; c++)
             {
                 var cell = NewText(style);
+                cell.CopySeparator = c == 0 ? "\n" : "\t";
                 cell.Margin = new Thickness(6, 3);
                 AppendInlines(cell, c < rows[r].Length ? rows[r][c] : "", style);
                 Grid.SetRow(cell, row);
@@ -502,11 +515,15 @@ public static class MarkdownRenderer
     }
 
     // Keep links as text runs so they wrap and remain part of the selection.
-    private sealed class MarkdownTextBlock : SelectableTextBlock
+    internal sealed class MarkdownTextBlock : CopyableTextBlock
     {
         private static readonly Cursor LinkCursor = new(StandardCursorType.Hand);
         private readonly Dictionary<Run, Uri> _links = new();
         private Uri? _pressedLink;
+
+        internal bool IsAssistantReply { get; set; }
+        internal string CopySeparator { get; set; } = "\n\n";
+        internal string PlainText => Inlines is { Count: > 0 } inlines ? inlines.Text ?? "" : Text ?? "";
 
         internal void AddLink(string label, string destination, IBrush foreground)
         {
@@ -519,13 +536,18 @@ public static class MarkdownRenderer
             run.TextDecorations = Underline;
             if (_links.Count == 0)
             {
-                PointerMoved += (_, e) => Cursor = GetLink(e.GetPosition(this)) is null ? null : LinkCursor;
-                PointerExited += (_, _) => Cursor = null;
+                PointerMoved += (_, e) =>
+                {
+                    if (GetLink(e.GetPosition(this)) is null) ClearValue(CursorProperty);
+                    else Cursor = LinkCursor;
+                };
+                PointerExited += (_, _) => ClearValue(CursorProperty);
                 AddHandler(PointerPressedEvent, (_, e) =>
                 {
                     // Selection can invalidate the layout before the tap is raised.
                     var point = e.GetCurrentPoint(this);
-                    _pressedLink = point.Properties.IsLeftButtonPressed ? GetLink(point.Position) : null;
+                    _pressedLink = point.Properties.IsLeftButtonPressed && !e.KeyModifiers.HasFlag(KeyModifiers.Shift)
+                        ? GetLink(point.Position) : null;
                 }, RoutingStrategies.Tunnel);
                 Tapped += OnLinkTapped;
             }
@@ -534,12 +556,13 @@ public static class MarkdownRenderer
 
         private Uri? GetLink(Point point)
         {
+            var layout = GetTextLayoutForHitTest();
             var start = 0;
             foreach (var run in Inlines!.OfType<Run>())
             {
                 var length = run.Text?.Length ?? 0;
                 if (_links.TryGetValue(run, out var uri) &&
-                    TextLayout.HitTestTextRange(start, length).Any(rect => rect.Contains(point)))
+                    layout.HitTestTextRange(start, length).Any(rect => rect.Contains(point)))
                     return uri;
                 start += length;
             }
@@ -550,10 +573,11 @@ public static class MarkdownRenderer
         {
             var uri = _pressedLink;
             _pressedLink = null;
-            if (SelectionStart != SelectionEnd || uri is null ||
-                TopLevel.GetTopLevel(this) is not { } topLevel) return;
+            if (uri is null) return;
 
             e.Handled = true;
+            if (SelectionStart != SelectionEnd || GetLink(e.GetPosition(this)) != uri ||
+                TopLevel.GetTopLevel(this) is not { } topLevel) return;
             try { await topLevel.Launcher.LaunchUriAsync(uri); }
             catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
         }

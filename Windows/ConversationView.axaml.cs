@@ -23,6 +23,7 @@ public partial class ConversationView : UserControl
     private readonly EffortMarker _effort;
     private readonly ComposerAttachments _attachments;
     private readonly TextBlock _statusLine;
+    private readonly AssistantReplySelection _replySelection;
     private readonly ContentControl _liveResponse = new();
     private readonly StackPanel _liveUpdates = new();
 
@@ -32,6 +33,8 @@ public partial class ConversationView : UserControl
     private ActivityView? _liveActivity;
     private string? _livePrompt;
     private string _stream = "";
+    private string _liveStatus = "";
+    private bool _showLiveStatus;
     private bool _renderQueued;
     private bool _running;
     private bool _canSteer;
@@ -40,6 +43,7 @@ public partial class ConversationView : UserControl
     public ConversationView()
     {
         InitializeComponent();
+        _replySelection = new AssistantReplySelection(this, TranscriptScroll, TranscriptBody, ComposerHost);
         _effort = new EffortMarker(Prompt, EffortIcon, this);
         _attachments = new ComposerAttachments(Prompt, AttachButton, AttachmentList, AttachmentError);
         Prompt.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
@@ -48,7 +52,7 @@ public partial class ConversationView : UserControl
         {
             if (Prompt.IsFocused) ScrollTranscriptToEnd();
         };
-        _statusLine = new TextBlock
+        _statusLine = new CopyableTextBlock
         {
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 0),
@@ -58,6 +62,7 @@ public partial class ConversationView : UserControl
 
     internal void Present(string prompt, IReadOnlyList<TranscriptExchange> transcript)
     {
+        _replySelection.Clear();
         TranscriptBody.Children.Clear();
         _renderedExchanges = 0;
         UpdateTranscript(prompt, transcript);
@@ -67,7 +72,7 @@ public partial class ConversationView : UserControl
     internal void UpdateTranscript(string prompt, IReadOnlyList<TranscriptExchange> transcript)
     {
         bool follow = IsNearEnd;
-        RemoveLiveExchange();
+        var restoreSelection = RemoveLiveExchange();
         _transcript = transcript;
         for (; _renderedExchanges < transcript.Count; _renderedExchanges++)
         {
@@ -83,6 +88,7 @@ public partial class ConversationView : UserControl
             if (exchange.Stats is { } stats) panel.Children.Add(BuildStatsLine(stats));
             TranscriptBody.Children.Add(panel);
         }
+        restoreSelection?.Invoke();
         RestoreHeader(prompt);
         if (follow) ScrollTranscriptToEnd();
     }
@@ -135,8 +141,9 @@ public partial class ConversationView : UserControl
         AppendLiveUpdates(activity);
         _liveExchange.Children.Add(_liveResponse);
         _liveExchange.Children.Add(_statusLine);
-        _statusLine.Text = status;
-        _statusLine.IsVisible = stream.Length == 0;
+        _liveStatus = status;
+        _showLiveStatus = stream.Length == 0;
+        RenderStatus();
         TranscriptBody.Children.Add(_liveExchange);
         RenderStream();
         ScrollTranscriptToEnd();
@@ -146,8 +153,9 @@ public partial class ConversationView : UserControl
     {
         if (_liveExchange is null) return;
         bool follow = IsNearEnd;
-        _statusLine.Text = status;
-        _statusLine.IsVisible = true;
+        _liveStatus = status;
+        _showLiveStatus = true;
+        RenderStatus();
         if (follow) ScrollTranscriptToEnd();
     }
 
@@ -155,8 +163,19 @@ public partial class ConversationView : UserControl
     {
         if (_liveExchange is null) return;
         _stream += delta;
-        _statusLine.IsVisible = false;
+        if (_showLiveStatus)
+        {
+            _showLiveStatus = false;
+            RenderStatus();
+        }
         QueueRender();
+    }
+
+    private void RenderStatus()
+    {
+        if (_liveExchange is null || CopyableTextBlock.DeferRefresh(_statusLine, RenderStatus)) return;
+        _statusLine.Text = _liveStatus;
+        _statusLine.IsVisible = _showLiveStatus;
     }
 
     internal void ClearStream(RunActivity activity)
@@ -176,7 +195,7 @@ public partial class ConversationView : UserControl
         {
             if (entry is SteeringUpdate steering) _liveUpdates.Children.Add(BuildPrompt(steering.Text));
             else if (entry is AssistantUpdate update)
-                _liveUpdates.Children.Add(MarkdownRenderer.Render(update.Text, SessionText.Transcript));
+                _liveUpdates.Children.Add(MarkdownRenderer.RenderReply(update.Text, SessionText.Transcript));
         }
         if (follow && _liveUpdates.Children.Count > displayed) ScrollTranscriptToEnd();
     }
@@ -227,18 +246,19 @@ public partial class ConversationView : UserControl
 
     private static TextBlock BuildPendingLabel(string message)
     {
-        var label = new TextBlock
+        var label = new CopyableTextBlock
         {
-            Text = Strings.Summarize(message, 160), TextTrimming = TextTrimming.CharacterEllipsis,
+            Text = message, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
         };
         ToolTip.SetTip(label, message);
         return label;
     }
 
-    private void RemoveLiveExchange()
+    private Action? RemoveLiveExchange()
     {
-        if (_liveExchange is null) return;
+        if (_liveExchange is null) return null;
+        var restoreSelection = _replySelection.OnRemoving(_liveExchange);
         _liveExchange.Children.Clear();
         TranscriptBody.Children.Remove(_liveExchange);
         _liveExchange = null;
@@ -247,6 +267,7 @@ public partial class ConversationView : UserControl
         _stream = "";
         _liveUpdates.Children.Clear();
         _liveResponse.Content = null;
+        return restoreSelection;
     }
 
     private static StackPanel BuildPrompt(string prompt) => new()
@@ -265,7 +286,7 @@ public partial class ConversationView : UserControl
 
     private static StackPanel BuildResponse(string response, bool followsActivity)
     {
-        var body = MarkdownRenderer.Render(response, SessionText.Transcript);
+        var body = MarkdownRenderer.RenderReply(response, SessionText.Transcript);
         if (followsActivity && body.Children.FirstOrDefault() is { } first)
         {
             var margin = first.Margin;
@@ -275,11 +296,13 @@ public partial class ConversationView : UserControl
     }
 
     private bool IsNearEnd =>
-        TranscriptScroll.Extent.Height - TranscriptScroll.Viewport.Height - TranscriptScroll.Offset.Y < 36;
+        TranscriptScroll.Extent.Height - TranscriptScroll.Viewport.Height - TranscriptScroll.Offset.Y < 36 &&
+        !_replySelection.IsActive && CopyableTextBlock.ActiveSelection(TranscriptBody) is null;
 
     private void RenderStream()
     {
-        if (_liveExchange is null) return;
+        if (_liveExchange is null || _replySelection.DeferRefresh(_liveResponse, RenderStream) ||
+            CopyableTextBlock.DeferRefresh(_liveResponse, RenderStream)) return;
         bool follow = IsNearEnd;
         _liveResponse.Content = _stream.Length == 0 ? null : BuildResponse(_stream, _liveActivity?.IsVisible == true);
         if (follow) ScrollTranscriptToEnd();
@@ -289,11 +312,11 @@ public partial class ConversationView : UserControl
     {
         double rate = stats.TokensPerSecond;
         string rateText = rate >= 100 ? rate.ToString("F0") : rate.ToString("F1");
-        return new TextBlock
+        return new CopyableTextBlock
         {
             Text = $"{stats.CompletionTokens:N0} tokens · {stats.Elapsed.TotalSeconds:F1}s · {rateText} tok/s",
             FontSize = 12.75,
-            Foreground = Brush.Parse("#A1B4C7"),
+            Foreground = GlintTheme.Brush("ThemeMuted"),
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
             Margin = new Thickness(0, 2, 0, 8),
         };
@@ -319,6 +342,10 @@ public partial class ConversationView : UserControl
     public void DisableComposerAnimation() => ComposerHost.Transitions = null;
 
     public void FocusInput() => Prompt.Focus();
+
+    internal void SetEffortLevel(int? level) => _effort.SelectedLevel = level;
+
+    internal void SetThinkingEfforts(ThinkingEfforts efforts) => _effort.SetThinkingEfforts(efforts);
 
     internal void SetModelNotice(string? message)
     {
@@ -347,7 +374,7 @@ public partial class ConversationView : UserControl
         }
         if (ContinueSubmitted?.Invoke(submission, mode) != true) return;
         Prompt.Text = "";
-        _effort.Reset();
+        _effort.ExitCommandMode();
         _attachments.Clear();
         FocusInput();
     }

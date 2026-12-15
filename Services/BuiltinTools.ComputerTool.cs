@@ -18,6 +18,7 @@ public static partial class BuiltinTools
     private static ToolSpec Computer() => new()
     {
         Name = "computer",
+        UsesDesktop = true,
         Description = $"Control the {PlatformName} desktop: take screenshots of individual windows, regions or the whole desktop, " +
             "move/click the mouse, follow multi-point paths, drag, scroll, type text, press keys and hotkeys, and list or focus windows. " +
             $"Coordinates are {DesktopUnit} across the whole virtual desktop " +

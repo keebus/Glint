@@ -17,7 +17,7 @@ public partial class App : Application
     private Session? _computerSession;
     private Func<Session>? _newSession;
     private SettingsWindow? _settingsWindow;
-    private IReadOnlyList<ToolSpec> _enabledTools = [];
+    private ModelSettings _settings = ModelSettings.Empty;
     private sealed record ModelConnection(EndpointInfo Endpoint, LlmClient Client, LocalProviderLauncher? Launcher);
     private ModelConnection? _connection;
     private readonly List<LocalProviderLauncher> _providerLaunchers = [];
@@ -28,7 +28,11 @@ public partial class App : Application
     private DispatcherTimer? _serverTimer;
     private LocalProviderLauncher? _serverProbeInFlight;
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        GlintTheme.Register(this);
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -49,10 +53,16 @@ public partial class App : Application
                 $"{Path.GetFileNameWithoutExtension(path)}-{log.SessionId}{Path.GetExtension(path)}");
         }
 
-        _newSession = () => new Session(this, _connection!, _enabledTools, workdir,
-            options.Debug ? SessionLog.Create("gui", _connection!.Endpoint, workdir,
-                "low ('!' markers: ! medium · !! high · !!! max)", _enabledTools) : null,
-            GetLogPath);
+        _newSession = () =>
+        {
+            var tools = _settings.CreateEnabledTools(_timers);
+            var session = new Session(this, _connection!, tools, workdir,
+                options.Debug ? SessionLog.Create("gui", _connection!.Endpoint, workdir,
+                    _connection.Endpoint.ThinkingEfforts.Resolve(), tools) : null,
+                GetLogPath);
+            _sessions.Add(session);
+            return session;
+        };
 
         _hotkeys = OperatingSystem.IsMacOS() ? new MacHotkeyListener() : new HotkeyListener();
         _hotkeys.Pressed += () => Dispatcher.UIThread.Post(OnHotkeyPressed);
@@ -67,7 +77,7 @@ public partial class App : Application
         };
         _hotkeys.Start();
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.Exit += (_, _) => { _hotkeys.Dispose(); _serverTimer?.Stop(); };
+            desktop.Exit += (_, _) => { _hotkeys.Dispose(); _serverTimer?.Stop(); _timerPoll.Stop(); };
 
         if (!_hotkeys.Registered)
             new SessionWindow().ShowSummary("Ctrl+Shift+H could not be registered. Open Glint from its menu.",
@@ -90,18 +100,23 @@ public partial class App : Application
         try
         {
             var settings = ModelSettings.Load(ModelSettings.FilePath);
-            ApplySettings(settings, settings.ResolveEndpoint());
+            GlintTheme.Apply(settings.Appearance);
+            _settings = settings;
+            ConfigureEndpoint(settings.ResolveEndpoint());
         }
         catch (Exception ex) when (ModelSettings.IsReadError(ex))
         {
             // Opening a prompt will show Settings so the user can repair the configuration.
             SetServerMenu(running: false);
         }
+        _timerPoll.Tick += (_, _) => DispatchDuePrompt();
+        _timerPoll.Start();
     }
 
     private void ApplySettings(ModelSettings settings, EndpointInfo endpoint)
     {
-        _enabledTools = settings.CreateEnabledTools();
+        GlintTheme.Apply(settings.Appearance);
+        _settings = settings;
         ConfigureEndpoint(endpoint);
     }
 
@@ -166,7 +181,7 @@ public partial class App : Application
             return;
         }
 
-        var window = new SettingsWindow();
+        var window = new SettingsWindow(ModelSettings.FilePath, _timers);
         _settingsWindow = window;
         window.SettingsSaved += ApplySettings;
         window.Closed += (_, _) => _settingsWindow = null;
@@ -257,6 +272,7 @@ public partial class App : Application
 
     private void OnSessionClosed(Session session)
     {
+        _sessions.Remove(session);
         if (ReferenceEquals(_compactSession, session)) _compactSession = null;
         HideComputerFrame(session);
     }

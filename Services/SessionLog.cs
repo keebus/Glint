@@ -67,6 +67,7 @@ public sealed class SessionLog
         Add($"TOOL RESULT · {name} ({meta})", text);
     }
 
+    public void Compaction(string text) => Add("COMPACTED", text);
     public void Note(string text) => Add("NOTE", text);
     public void Error(string text) => Add("ERROR", text);
     public void Final(string text) => Add("FINAL", text);

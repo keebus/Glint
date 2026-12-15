@@ -120,6 +120,18 @@ internal static class ComputerUse
     /// </summary>
     private static Screenshot CaptureRect(int x, int y, int width, int height, int maxDimension)
     {
+        var bgra = CapturePixels(x, y, width, height);
+        int iw = width, ih = height;
+        byte[] rgb;
+        if (Math.Max(width, height) > maxDimension)
+            (rgb, iw, ih) = DownscaleToRgb(bgra, width, height, maxDimension);
+        else
+            rgb = BgraToRgb(bgra, width * height);
+        return new Screenshot(EncodePng(rgb, iw, ih), width, height, iw, ih, x, y);
+    }
+
+    internal static byte[] CapturePixels(int x, int y, int width, int height, byte[]? buffer = null)
+    {
         if (width <= 0 || height <= 0)
             throw new InvalidOperationException("Capture rectangle must have positive size.");
 
@@ -153,18 +165,13 @@ internal static class ComputerUse
                 biBitCount = 32,
                 biCompression = BI_RGB,
             };
-            var bgra = new byte[width * height * 4];
+            var bgra = buffer ?? new byte[width * height * 4];
+            if (bgra.Length != width * height * 4)
+                throw new ArgumentException("The pixel buffer must match the capture rectangle.", nameof(buffer));
             if (GetDIBits(screenDc, bmp, 0, (uint)height, bgra, ref bmi, DIB_RGB_COLORS) != height)
                 throw CaptureFailed();
 
-            int iw = width, ih = height;
-            byte[] rgb;
-            if (Math.Max(width, height) > maxDimension)
-                (rgb, iw, ih) = DownscaleToRgb(bgra, width, height, maxDimension);
-            else
-                rgb = BgraToRgb(bgra, width * height);
-
-            return new Screenshot(EncodePng(rgb, iw, ih), width, height, iw, ih, x, y);
+            return bgra;
         }
         finally
         {
@@ -534,6 +541,12 @@ internal static class ComputerUse
         MouseButton.Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
         _ => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
     };
+
+    internal static void SetMouseButton(MouseButton button, bool pressed)
+    {
+        var (down, up) = ButtonFlags(button);
+        SendMouse(pressed ? down : up);
+    }
 
     public static void Click(int x, int y, MouseButton button, bool doubleClick, CancellationToken ct)
     {

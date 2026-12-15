@@ -36,17 +36,45 @@ To start Glint automatically at sign-in, add a shortcut to `Glint.exe` in `shell
 | **Ctrl+N** / **⌘N** | Start a new conversation in the same window. |
 | **Esc** | Stop the active request or close an idle session. |
 
-Press **F1**, **F2**, **F3**, or **F4** in either prompt editor to select low, medium, high, or max reasoning effort. You can also prefix a prompt with `!`, `!!`, or `!!!` to step up the effort. The default is low. Type `$` first to run a command directly and include its output in the conversation. Glint uses PowerShell on Windows and zsh on macOS.
+Press **F1–F5** in either prompt editor to select a thinking level. In **Settings → Models**, edit the five effort names your provider expects and choose a default for each model. The built-in names are `low`, `medium`, `high`, `xhigh`, and `max`. Each leading `!` steps up one level from the current selection, stopping at F5. New conversations start at the model's default, and the selected level carries over to follow-ups. Type `$` first to run a command directly and include its output in the conversation. Glint uses PowerShell on Windows and zsh on macOS.
 
-Both composers accept up to four attachments per message. Images can be PNG, JPEG, WebP, or GIF, up to 5 MB each, and require a model that supports image input. UTF-8 text files can be up to 64 KB each. Attachments are sent to the selected model endpoint when you submit and stay in the in-memory conversation for follow-ups. You can also send attachments with an empty prompt.
+Both composers accept up to four attachments per message. Images can be PNG, JPEG, WebP, or GIF, up to 5 MB each. UTF-8 text files can be up to 64 KB each. Attachments stay in the in-memory conversation for follow-ups. You can also send attachments with an empty prompt.
 
 While a task is running, press **Enter** in the conversation to steer it before the next model turn. Press **Ctrl+Enter** or **Cmd+Enter** to queue a separate follow-up. Pending messages appear above the composer. Queued messages run in order, and you can remove one before it starts. A cancellation or failure pauses the queue. Use **Run next** to resume it.
 
 Open a run's action count in the conversation to see the tools Glint used, short results, and any failures or interrupted steps. Each run keeps its activity in the conversation, including after cancellation.
 
+Glint compacts long conversations automatically, the way Codex and OpenCode do: when the context approaches the model's declared maximum size, older conversation is replaced by a summary written by the model (goal, progress and decisions, constraints, key files and data, next steps), and the most recent exchanges stay verbatim beside it so work continues seamlessly — including in the middle of a long tool-using or computer-use run. The size Glint compacts against is always a declared one: `--context-tokens` on the CLI, the per-model **Declared context** value in Settings → Models, an OpenCode `limit` for the automatic endpoint, `GLINT_CONTEXT_TOKENS`, or what the endpoint itself reports in its model metadata. If nothing declares a size, Glint does not guess one; it still compacts once and retries if the provider rejects a request as too long. Compaction changes only what the model sees — your on-screen conversation is untouched. Progress shows “Compacting context…” while it runs.
+
+## Model specialists
+
+Open **Settings → Specialists** to turn model delegation on or off and see the models available for handoffs. Select a specialist to edit it, or use **Manage models** and fill in **Delegated specialty** to add one. Glint's planner waits for the specialist's answer before continuing. Start the specialist's provider before delegating to it. Each specialist receives the focused task and any images the planner explicitly includes.
+
+Clear **Accepts images and screenshots** for a text-only model. Its requests carry attachment names and screenshot metadata as text. It can ask an image-capable specialist to inspect the current run's attached images or latest desktop screenshot.
+
+### Dexter-1 and Basalt
+
+Run the [Dexter server](https://github.com/Steelman-Labs/dexter#running-the-server) on a CUDA-capable Linux host or under WSL with CUDA, or on Apple silicon with MLX. In **Settings → Specialists**, turn on **Dexter‑1 0.8B** and enter its WebSocket URL, or choose **Use local address** for `ws://127.0.0.1:8765/ws`. Enter an API key if required and use **Test connection** to check the server before saving. Glint stores saved keys using the platform's credential protection and uses `GLINT_DEXTER_API_KEY` as a fallback. Glint streams frames of the target window to the server during a gesture. Use `wss://` for a remote server with TLS and keep `computer` enabled under **Tools**.
+
+The planner can delegate a gesture such as “drag the volume slider to 75%” in a visible desktop or browser window. Glint waits while Dexter drives the mouse, then the planner can verify the result and continue. Keyboard input uses the `computer` tool. The desktop Esc interrupt cancels a running gesture.
+
+Use a Basalt model as the planner by adding its OpenAI-compatible `/v1` endpoint under **Providers**. Enable Basalt vision for an image-capable planner or specialist. Dexter runs alongside Basalt through its own server. Native Basalt hosting would need a model adapter for Dexter's action heads and its streaming protocol. [Basalt model support](https://github.com/jesdga95/basalt#models) · [Dexter-1 model card](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B)
+
+## Scheduled prompts
+
+Ask the desktop app to run a prompt once (“In 10 minutes, check whether the build finished”) or on a fixed interval (“Every hour, check whether the build finished”). Glint runs one prompt at a time. A due prompt waits for the current run to finish, then continues in the conversation that scheduled it if that conversation is still expanded. Otherwise, Glint opens a new compact card.
+
+Ask “List my timers” or “Cancel the build timer” from any desktop conversation. Cancelling removes future runs, including a tick still waiting to start. Repeating timers keep their original cadence and run once for missed ticks. The timer list stays in memory until Glint quits.
+
+## Skills
+
+Open **Settings → Skills** to browse the root skills and preview your saved instructions. Ask “Create a skill called `review-notes` that ...” to save a workflow, or “Delete the skill `review-notes`” to remove it. Mention a skill by name or describe the task it handles to use it. Keep **read_file** enabled under **Tools** so the planner can load it.
+
+Glint stores user skills as Markdown under `%APPDATA%\Glint\skills` on Windows and `~/Library/Application Support/Glint/skills` on macOS. On Windows with CUDA-enabled WSL, `Scripts\Start-Dexter.ps1` starts the local Dexter sidecar from a Glint checkout.
+
 ## Command line
 
-The CLI uses the same model settings and agent tools. Answers go to stdout and progress goes to stderr. On Windows, run `Glint.Cli.exe` from the extracted ZIP. On macOS, with the app installed in **Applications**, use `/Applications/Glint.app/Contents/MacOS/Glint.Cli`.
+The CLI uses the same model settings and general-purpose agent tools. Scheduled prompts are available in the resident desktop app. Answers go to stdout and progress goes to stderr. On Windows, run `Glint.Cli.exe` from the extracted ZIP. On macOS, with the app installed in **Applications**, use `/Applications/Glint.app/Contents/MacOS/Glint.Cli`.
 
 ```powershell
 $glint = '.\Glint.Cli.exe'
@@ -55,7 +83,7 @@ $glint = '.\Glint.Cli.exe'
 & $glint --help
 ```
 
-Use `--effort low|medium|high|max` to set reasoning effort, `--max-rounds N` to bound tool rounds, and `--debug` or `--log <path>` to record a session. **Ctrl+C** cancels a run. Exit codes are `0` for success, `1` for a run error, `2` for a usage error, and `130` for cancellation.
+Use `--effort low|medium|high|xhigh|max` to select one of the model's five thinking levels. Each leading `!` steps up from the model's default when `--effort` is omitted. Use `--max-rounds N` to bound tool rounds and `--debug` or `--log <path>` to record a session. **Ctrl+C** cancels a run. Exit codes are `0` for success, `1` for a run error, `2` for a usage error, and `130` for cancellation.
 
 ### Environment configuration
 
@@ -66,6 +94,8 @@ Use `--effort low|medium|high|max` to set reasoning effort, `--max-rounds N` to 
 | `GLINT_BASE_URL` | Override the automatic API base URL. |
 | `GLINT_MODEL` | Override the automatic API model ID. |
 | `GLINT_API_KEY` | Supply a bearer token in automatic mode. |
+| `GLINT_CONTEXT_TOKENS` | Declare the model's maximum context size for automatic compaction. |
+| `GLINT_DEXTER_API_KEY` | Supply a fallback bearer token when Dexter has no saved key. |
 | `GLINT_WORKDIR` | Set a default working directory. `--workdir` takes precedence. |
 | `GLINT_DEBUG` / `GLINT_LOG` | Enable debug logs or choose the log path. |
 | `GLINT_SEARCH_PROVIDER` / `GLINT_SEARXNG_URL` | Select `duckduckgo` or `searxng` for web search. For SearXNG, use an instance with JSON search enabled. |

@@ -11,7 +11,7 @@ internal partial class SettingsWindow : Window
 {
     private readonly ObservableCollection<ProviderDraft> _providers = [];
     private readonly ObservableCollection<ModelDraft> _models = [];
-    private readonly ToolDraft[] _tools = BuiltinTools.Create().Select(tool => new ToolDraft(tool)).ToArray();
+    private readonly ToolDraft[] _tools;
     private readonly string _settingsPath;
     private ModelDraft? _defaultModel;
     private IDisposable? _defaultLabelBinding;
@@ -20,18 +20,22 @@ internal partial class SettingsWindow : Window
 
     public SettingsWindow() : this(ModelSettings.FilePath) { }
 
-    internal SettingsWindow(string settingsPath)
+    internal SettingsWindow(string settingsPath, PromptTimers? timers = null)
     {
         _settingsPath = settingsPath;
+        _tools = BuiltinTools.Create(timers).Select(tool => new ToolDraft(tool)).ToArray();
         InitializeComponent();
         Opened += (_, _) => this.ExcludeFromCapture();
         ProviderList.ItemsSource = _providers;
         ModelList.ItemsSource = _models;
         ModelProviderBox.ItemsSource = _providers;
+        AppearanceSettings? appearance = null;
 
         try
         {
             var settings = ModelSettings.Load(_settingsPath);
+            appearance = settings.Appearance;
+            LoadSpecialistSettings(settings);
             foreach (var tool in _tools) tool.IsEnabled = settings.IsToolEnabled(tool.Name);
             foreach (var provider in settings.Providers) _providers.Add(new ProviderDraft(provider));
             foreach (var model in settings.Models)
@@ -48,6 +52,8 @@ internal partial class SettingsWindow : Window
             SaveButton.IsEnabled = false;
         }
 
+        InitializeAppearance(appearance);
+        InitializeSpecialists();
         ToolList.ItemsSource = _tools;
         ProviderList.SelectedIndex = _providers.Count > 0 ? 0 : -1;
         ModelList.SelectedItem = _defaultModel ?? _models.FirstOrDefault();
@@ -57,11 +63,18 @@ internal partial class SettingsWindow : Window
 
     private void OnPanelChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (ProvidersPanel is null || ModelsPanel is null || ToolsPanel is null || PanelScroll is null) return;
-        ProvidersPanel.IsVisible = Navigation.SelectedIndex <= 0;
-        ModelsPanel.IsVisible = Navigation.SelectedIndex == 1;
-        ToolsPanel.IsVisible = Navigation.SelectedIndex == 2;
+        if (AppearancePanel is null || ProvidersPanel is null || ModelsPanel is null ||
+            ToolsPanel is null || SpecialistsPanel is null || SkillsPanel is null || PanelScroll is null) return;
+        var selected = Navigation.SelectedItem;
+        AppearancePanel.IsVisible = selected is null || selected == AppearanceNav;
+        ToolsPanel.IsVisible = selected == ToolsNav;
+        ProvidersPanel.IsVisible = selected == ProvidersNav;
+        ModelsPanel.IsVisible = selected == ModelsNav;
+        SpecialistsPanel.IsVisible = selected == SpecialistsNav;
+        SkillsPanel.IsVisible = selected == SkillsNav;
         PanelScroll.Offset = default;
+        if (SpecialistsPanel.IsVisible) RefreshSpecialists();
+        if (SkillsPanel.IsVisible) RefreshUserSkills();
     }
 
     private void OnProviderSelected(object? sender, SelectionChangedEventArgs e)
@@ -142,6 +155,12 @@ internal partial class SettingsWindow : Window
         RefreshDefault();
     }
 
+    private void OnSetDefaultEffort(object? sender, RoutedEventArgs e)
+    {
+        if (ModelList.SelectedItem is ModelDraft model && sender is Button { DataContext: EffortDraft effort })
+            model.SetDefaultEffort(effort);
+    }
+
     private void OnUseFallback(object? sender, RoutedEventArgs e)
     {
         _defaultModel = null;
@@ -188,19 +207,30 @@ internal partial class SettingsWindow : Window
         bool saved = false;
         try
         {
+            var dexterUrl = DexterUrl;
+            if (dexterUrl is null ? DexterToggle.IsChecked == true : !DexterClient.TryParseUrl(dexterUrl, out _))
+            {
+                Navigation.SelectedItem = SpecialistsNav;
+                DexterUrlBox.Focus();
+                Status.Text = dexterUrl is null ? "Enter a Dexter server URL to enable Dexter." : InvalidDexterUrl;
+                return;
+            }
             var previous = ModelSettings.Load(_settingsPath);
+            var appearance = ReadAppearance(validate: true);
             var settings = new ModelSettings(_providers.Select(provider => provider.ToSettings(newKeys)).ToArray(),
                 _models.Select(model => model.ToSettings()).ToArray(), _defaultModel?.Id)
             {
-                DisabledTools = (previous.DisabledTools ?? []).Except(_tools.Select(tool => tool.Name))
-                    .Concat(_tools.Where(tool => !tool.IsEnabled).Select(tool => tool.Name)).ToArray(),
+                DisabledTools = ReadDisabledTools(previous),
+                Appearance = appearance,
+                DexterUrl = dexterUrl,
+                DexterProtectedKey = SaveDexterKey(newKeys),
             };
             var endpoint = settings.ResolveEndpoint();
             settings.Save(_settingsPath);
             saved = true;
-            var retainedKeys = settings.Providers.Select(provider => provider.ProtectedKey).ToHashSet();
-            foreach (var provider in previous.Providers)
-                if (!retainedKeys.Contains(provider.ProtectedKey)) ProviderKey.Delete(provider.ProtectedKey);
+            var retainedKeys = settings.Providers.Select(provider => provider.ProtectedKey).Append(settings.DexterProtectedKey);
+            var oldKeys = previous.Providers.Select(provider => provider.ProtectedKey).Append(previous.DexterProtectedKey);
+            foreach (var key in oldKeys.Except(retainedKeys)) ProviderKey.Delete(key);
             SettingsSaved?.Invoke(settings, endpoint);
             Close();
         }
@@ -213,6 +243,16 @@ internal partial class SettingsWindow : Window
             if (!saved)
                 foreach (var key in newKeys) ProviderKey.Delete(key);
         }
+    }
+
+    private string[] ReadDisabledTools(ModelSettings previous)
+    {
+        var knownTools = _tools.Select(tool => tool.Name).Append(ModelDelegation.ToolName).Append(DexterClient.ToolName);
+        var disabled = (previous.DisabledTools ?? []).Except(knownTools)
+            .Concat(_tools.Where(tool => !tool.IsEnabled).Select(tool => tool.Name)).ToList();
+        if (DelegationToggle.IsChecked != true) disabled.Add(ModelDelegation.ToolName);
+        if (DexterToggle.IsChecked != true) disabled.Add(DexterClient.ToolName);
+        return disabled.ToArray();
     }
 
     private sealed class ToolDraft(ToolSpec tool)
@@ -271,11 +311,73 @@ internal partial class SettingsWindow : Window
     private sealed class ModelDraft(ConfiguredModel model, ProviderDraft provider) : Draft(model.Name)
     {
         private ProviderDraft? _provider = provider;
+        private bool _acceptsImages = model.AcceptsImages;
+        private string? _specialty = model.Specialty;
+        private string _contextTokensText = model.ContextTokens?.ToString() ?? "";
         public Guid Id { get; } = model.Id;
+        public string ContextTokensText
+        {
+            get => _contextTokensText;
+            set { _contextTokensText = value; Notify(nameof(ContextTokensText)); }
+        }
         public ProviderDraft? Provider { get => _provider; set { _provider = value; Notify(nameof(Provider)); } }
         public string ModelId { get; set; } = model.ModelId;
+        public EffortDraft[] EffortLevels { get; } = model.ThinkingEfforts.Levels
+            .Select((name, level) => new EffortDraft(name, level, level == model.ThinkingEfforts.DefaultLevel))
+            .ToArray();
+
+        public void SetDefaultEffort(EffortDraft selected)
+        {
+            foreach (var effort in EffortLevels) effort.IsDefault = effort == selected;
+        }
+
+        public bool AcceptsImages
+        {
+            get => _acceptsImages;
+            set { _acceptsImages = value; Notify(nameof(InputLabel)); Notify(nameof(CapabilityLabel)); }
+        }
+        public string? Specialty
+        {
+            get => _specialty;
+            set { _specialty = value; Notify(nameof(CapabilityLabel)); }
+        }
+        public string InputLabel => AcceptsImages ? "Text and images" : "Text only";
+        public string CapabilityLabel => string.IsNullOrWhiteSpace(Specialty) ? InputLabel : $"{InputLabel} · Specialist";
 
         public ConfiguredModel ToSettings() => new(Id, Provider?.Id ?? Guid.Empty,
-            Name?.Trim() ?? "", ModelId?.Trim() ?? "");
+            Name?.Trim() ?? "", ModelId?.Trim() ?? "")
+        {
+            AcceptsImages = AcceptsImages,
+            // Blank leaves the context undeclared; unparseable text becomes
+            // -1 so settings validation rejects the save with a clear message.
+            ContextTokens = string.IsNullOrWhiteSpace(ContextTokensText) ? null
+                : int.TryParse(ContextTokensText.Trim(), out var tokens) ? tokens : -1,
+            Specialty = Specialty?.Trim() is { Length: > 0 } specialty ? specialty : null,
+            ThinkingEfforts = new(EffortLevels.Select(effort => effort.Name?.Trim() ?? "").ToArray(),
+                Array.FindIndex(EffortLevels, effort => effort.IsDefault)),
+        };
+    }
+
+    private sealed class EffortDraft(string name, int level, bool isDefault) : Draft(name)
+    {
+        private bool _isDefault = isDefault;
+
+        public string Shortcut => $"F{level + 1}";
+        public string FieldLabel => $"{Shortcut} thinking effort";
+        public string DefaultLabel => IsDefault ? "Default" : "Set as default";
+        public string DefaultActionLabel => IsDefault ? $"{Shortcut} is the default" : $"Set {Shortcut} as default";
+        public bool CanSetDefault => !IsDefault;
+        public bool IsDefault
+        {
+            get => _isDefault;
+            set
+            {
+                if (_isDefault == value) return;
+                _isDefault = value;
+                Notify(nameof(DefaultLabel));
+                Notify(nameof(DefaultActionLabel));
+                Notify(nameof(CanSetDefault));
+            }
+        }
     }
 }

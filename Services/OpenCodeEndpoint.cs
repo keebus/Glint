@@ -9,6 +9,20 @@ public sealed record EndpointInfo(string BaseUrl, string? ApiKey, string Model)
 {
     internal ProviderLaunch? Launch { get; init; }
     internal Guid? ConfiguredModelId { get; init; }
+    internal bool AcceptsImages { get; init; } = true;
+    internal ThinkingEfforts ThinkingEfforts { get; init; } = ThinkingEfforts.Standard;
+
+    /// <summary>
+    /// The model's declared maximum context size in tokens (configured per
+    /// model, an OpenCode <c>limit</c>, or <c>GLINT_CONTEXT_TOKENS</c>).
+    /// Null when nothing declares one — the endpoint's own model metadata
+    /// is consulted next, and compaction stays off rather than guessing.
+    /// </summary>
+    internal int? ContextTokens { get; init; }
+
+    internal static int? DeclaredFromEnvironment() =>
+        int.TryParse(Environment.GetEnvironmentVariable("GLINT_CONTEXT_TOKENS"), out var tokens) &&
+        tokens > 0 ? tokens : null;
 }
 
 /// <summary>
@@ -28,6 +42,7 @@ public static partial class OpenCodeEndpoint
         var envUrl = Environment.GetEnvironmentVariable("GLINT_BASE_URL");
         var envKey = Environment.GetEnvironmentVariable("GLINT_API_KEY");
         string? configuredModel = null;
+        int? declaredContext = null;
 
         foreach (var path in ConfigCandidates().Take(2))
         {
@@ -45,7 +60,19 @@ public static partial class OpenCodeEndpoint
             if (string.IsNullOrWhiteSpace(baseUrl)) continue;
             if (provider.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Object &&
                 models.TryGetProperty(modelId, out var entry) && entry.ValueKind == JsonValueKind.Object)
+            {
                 configuredModel = ReadString(entry, "id") ?? modelId;
+                // OpenCode declares the window as limit.context / limit.input;
+                // the usable window is the input limit capped by the context limit.
+                if (entry.TryGetProperty("limit", out var limit) && limit.ValueKind == JsonValueKind.Object)
+                {
+                    var context = ReadInt(limit, "context");
+                    var input = ReadInt(limit, "input");
+                    declaredContext = context is not null && input is not null
+                        ? Math.Min(context.Value, input.Value)
+                        : context ?? input;
+                }
+            }
             else configuredModel = modelId;
 
             // Credentials only follow the configured endpoint or an explicit key override.
@@ -54,14 +81,34 @@ public static partial class OpenCodeEndpoint
             break;
         }
 
+        // The config's declared limit belongs to the config's model at the
+        // config's endpoint — it must not leak onto an endpoint the
+        // environment overrides to a different model or URL.
+        string? configBaseUrl = baseUrl;
+        string? configModel = configuredModel;
         if (!string.IsNullOrWhiteSpace(envUrl)) baseUrl = envUrl;
         if (!string.IsNullOrWhiteSpace(envKey)) apiKey = envKey;
+
+        bool configMatches =
+            (string.IsNullOrWhiteSpace(envModel) || envModel == configModel) &&
+            (string.IsNullOrWhiteSpace(envUrl) ||
+                (configBaseUrl is not null && envUrl.TrimEnd('/') == configBaseUrl.TrimEnd('/')));
 
         if (string.IsNullOrWhiteSpace(baseUrl)) baseUrl = FallbackBaseUrl;
         return new EndpointInfo(baseUrl.TrimEnd('/'),
             string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
-            string.IsNullOrWhiteSpace(envModel) ? configuredModel ?? "default" : envModel);
+            string.IsNullOrWhiteSpace(envModel) ? configuredModel ?? "default" : envModel)
+        {
+            // An explicit environment declaration wins over the config's.
+            ContextTokens = EndpointInfo.DeclaredFromEnvironment() ??
+                            (configMatches ? declaredContext : null),
+        };
     }
+
+    private static int? ReadInt(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) &&
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) && n > 0
+            ? n : null;
 
     private static string? ReadString(JsonElement element, string property) =>
         element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String

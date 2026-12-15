@@ -50,6 +50,7 @@ internal static class Program
             redirected.Add("the prompt");
         if (opts.Effort is not null) redirected.Add("--effort");
         if (opts.MaxRounds is not null) redirected.Add("--max-rounds");
+        if (opts.ContextTokens is not null) redirected.Add("--context-tokens");
         if (opts.Stream) redirected.Add("--stream");
         if (opts.Quiet) redirected.Add("--quiet");
         if (redirected.Count > 0)

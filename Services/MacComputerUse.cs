@@ -70,6 +70,20 @@ internal static class MacComputerUse
         Mouse(point, MouseButton.Left, Move);
     }
 
+    internal static void MovePointer(ScreenPoint point, MouseButton? held, int clicks)
+    {
+        RequireControl();
+        ValidatePoint(point);
+        Mouse(point, held ?? MouseButton.Left, held.HasValue ? Drag : Move, clicks);
+    }
+
+    internal static void SetMouseButton(ScreenPoint point, MouseButton button, bool pressed, int clicks)
+    {
+        RequireControl();
+        if (pressed) ValidatePoint(point);
+        Mouse(point, button, pressed ? Down : Up, clicks);
+    }
+
     internal static void Click(ScreenPoint point, MouseButton button, bool doubleClick, CancellationToken ct)
     {
         MoveMouse(point);

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -57,7 +58,7 @@ public partial class SessionWindow : Window
     private string _status = "";
     private string _lastProgressUpdate = "";
     private TaskCompletionSource<bool>? _providerConfirmation;
-    private PointerPressedEventArgs? _headerPress;
+    private PointerPressedEventArgs? _movePress;
 
     internal event Action<PromptSubmission>? Submitted;
     internal event Func<PromptSubmission, FollowUpMode, bool>? ContinueSubmitted;
@@ -77,7 +78,8 @@ public partial class SessionWindow : Window
         if (OperatingSystem.IsWindows()) FontFamily = new FontFamily("Segoe UI");
         Surface.CornerRadius = new CornerRadius(SurfaceCornerRadius);
         _glareStops = ((LinearGradientBrush)FocusGlare.Fill!).GradientStops.ToArray();
-        _glareBaseHsl = _glareStops.Select(stop => stop.Color.ToHsl()).ToArray();
+        _glareBaseHsl = new HslColor[_glareStops.Length];
+        ApplyThemeGlows();
         _panes = new()
         {
             [View.Prompt] = PromptPane,
@@ -89,7 +91,9 @@ public partial class SessionWindow : Window
 
         PromptPane.Submitted += prompt =>
         {
-            if (_target == View.Prompt) Submitted?.Invoke(prompt);
+            if (_target != View.Prompt) return;
+            ConversationPane.SetEffortLevel(PromptPane.SelectedEffortLevel);
+            Submitted?.Invoke(prompt);
         };
         PromptPane.ContentSizeChanged += () => QueueCompactResize(View.Prompt);
         ProgressPane.ContentSizeChanged += () => QueueCompactResize(View.Progress);
@@ -108,6 +112,8 @@ public partial class SessionWindow : Window
 
         Opened += (_, _) =>
         {
+            GlintTheme.Changed += ApplyThemeGlows;
+            ApplyThemeGlows();
             this.ExcludeFromCapture();
             QueueShadowUpdate();
         };
@@ -126,6 +132,7 @@ public partial class SessionWindow : Window
         Closing += (_, _) => _closing = true;
         Closed += (_, _) =>
         {
+            GlintTheme.Changed -= ApplyThemeGlows;
             _motion.Stop();
             _glare.Stop();
             _modelNotice.Stop();
@@ -144,12 +151,13 @@ public partial class SessionWindow : Window
             if (_resizeDrag is null) Cursor = null;
         };
         Surface.PointerPressed += OnSurfacePointerPressed;
-        Surface.PointerMoved += OnSurfacePointerMoved;
-        Surface.PointerReleased += (_, e) =>
+        Surface.AddHandler(PointerPressedEvent, OnMovePointerPressed, RoutingStrategies.Tunnel);
+        Surface.PointerMoved += OnMovePointerMoved;
+        Surface.AddHandler(PointerReleasedEvent, (_, e) =>
         {
-            if (_headerPress?.Pointer == e.Pointer && e.InitialPressMouseButton == MouseButton.Left)
-                _headerPress = null;
-        };
+            if (_movePress?.Pointer == e.Pointer && e.InitialPressMouseButton == MouseButton.Left)
+                _movePress = null;
+        }, handledEventsToo: true);
         ConversationPane.Header.DoubleTapped += (_, e) =>
         {
             if (_target != View.Conversation || _motion.IsEnabled ||
@@ -163,7 +171,8 @@ public partial class SessionWindow : Window
         Surface.Tapped += (_, e) =>
         {
             if (e.Source is Visual source &&
-                !source.GetSelfAndVisualAncestors().Any(visual => visual is Button))
+                !source.GetSelfAndVisualAncestors().Any(visual =>
+                    visual is Button || visual is SelectableTextBlock { CanCopy: true }))
                 OpenConversation();
         };
 
@@ -356,6 +365,12 @@ public partial class SessionWindow : Window
         }
     }
 
+    internal void SetThinkingEfforts(ThinkingEfforts efforts)
+    {
+        PromptPane.SetThinkingEfforts(efforts);
+        ConversationPane.SetThinkingEfforts(efforts);
+    }
+
     internal void SetModelNotice(string? message)
     {
         _modelNotice.Stop();
@@ -397,23 +412,36 @@ public partial class SessionWindow : Window
             e.Handled = true;
             Close();
         }
-        else if (properties.IsLeftButtonPressed && _target == View.Conversation && !_motion.IsEnabled &&
-                 e.Source is Visual source &&
-                 !source.GetSelfAndVisualAncestors().Any(visual => visual is TextBox or Button or ScrollViewer))
-        {
-            if (source.GetSelfAndVisualAncestors().Contains(ConversationPane.Header))
-                _headerPress = e;
-            else
-                BeginMoveDrag(e);
-        }
     }
 
-    private void OnSurfacePointerMoved(object? sender, PointerEventArgs e)
+    private void OnMovePointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_headerPress is not { } press || press.Pointer != e.Pointer) return;
+        _movePress = null;
+        if (_target != View.Conversation || _motion.IsEnabled ||
+            e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
+            e.Source is not Visual source)
+            return;
+
+        var ancestors = source.GetSelfAndVisualAncestors().ToArray();
+        if (ancestors.Any(visual => visual is TextBox or Button or ScrollBar or Image)) return;
+        if (e.Pointer.Type != PointerType.Mouse && ancestors.Any(visual => visual is ScrollViewer)) return;
+
+        if (ancestors.OfType<SelectableTextBlock>().FirstOrDefault() is { } text)
+        {
+            if (text is not CopyableTextBlock copyable || copyable.IsOverText(e.GetPosition(text))) return;
+
+            e.Pointer.Capture(Surface);
+            e.Handled = true;
+        }
+        _movePress = e;
+    }
+
+    private void OnMovePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_movePress is not { } press || press.Pointer != e.Pointer) return;
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
-            _headerPress = null;
+            _movePress = null;
             return;
         }
 
@@ -421,13 +449,13 @@ public partial class SessionWindow : Window
         var tapSize = PlatformSettings?.GetTapSize(e.Pointer.Type) ?? new Size(4, 4);
         var tapBounds = new Rect(start - new Vector(tapSize.Width / 2, tapSize.Height / 2), tapSize);
         if (tapBounds.Contains(e.GetPosition(this))) return;
-        _headerPress = null;
+        _movePress = null;
         BeginMoveDrag(press);
     }
 
     private void ShowView(View view)
     {
-        _headerPress = null;
+        _movePress = null;
         var previousTarget = _target;
         bool alreadyVisible = IsVisible;
         bool keepPosition = alreadyVisible && view == View.ProviderStart && _target == View.Conversation;
@@ -631,6 +659,25 @@ public partial class SessionWindow : Window
 
         FocusGlare.Opacity = opacity;
         ApplyGlare(_animate ? 360.0 * seconds / GlareHueCycleSeconds % 360.0 : 0);
+    }
+
+    private void ApplyThemeGlows()
+    {
+        static Color WithAlpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
+        static void SetGlow(Rectangle glow, string key)
+        {
+            var color = GlintTheme.GetColor(key);
+            foreach (var stop in ((RadialGradientBrush)glow.Fill!).GradientStops)
+                stop.Color = WithAlpha(color, stop.Color.A);
+        }
+
+        var focus = GlintTheme.GetColor("ThemeFocusGlow");
+        for (int i = 0; i < _glareStops.Length; i++)
+            _glareBaseHsl[i] = WithAlpha(focus, _glareStops[i].Color.A).ToHsl();
+        ApplyGlare(0);
+        SetGlow(CyanGlow, "ThemeGlowAccent");
+        SetGlow(VioletGlow, "ThemeGlow");
+        SetGlow(RoseGlow, "ThemeGlowWarm");
     }
 
     private static void PositionGlow(Rectangle glow, double x, double y, double opacity)

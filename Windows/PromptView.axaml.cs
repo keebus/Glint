@@ -13,6 +13,9 @@ public partial class PromptView : UserControl
     private readonly EffortMarker _effort;
     private readonly ComposerAttachments _attachments;
     internal bool IsPickingFiles => _attachments.IsPickingFiles;
+    internal int? SelectedEffortLevel => _effort.SelectedLevel;
+
+    internal void SetThinkingEfforts(ThinkingEfforts efforts) => _effort.SetThinkingEfforts(efforts);
 
     public PromptView()
     {

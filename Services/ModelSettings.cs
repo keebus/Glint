@@ -5,7 +5,19 @@ namespace Glint.Services;
 
 internal sealed record ModelProvider(Guid Id, string Name, string BaseUrl, string? ProtectedKey,
     string? LaunchCommand = null);
-internal sealed record ConfiguredModel(Guid Id, Guid ProviderId, string Name, string ModelId);
+internal sealed record ConfiguredModel(Guid Id, Guid ProviderId, string Name, string ModelId)
+{
+    public bool AcceptsImages { get; init; } = true;
+    public string? Specialty { get; init; }
+    public ThinkingEfforts ThinkingEfforts { get; init; } = ThinkingEfforts.Standard;
+
+    /// <summary>
+    /// The model's declared maximum context size in tokens, as configured by
+    /// the user. Null when undeclared — compaction then relies on the size
+    /// the endpoint itself declares, and never guesses one.
+    /// </summary>
+    public int? ContextTokens { get; init; }
+}
 
 internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[] Models, Guid? DefaultModelId)
 {
@@ -13,13 +25,22 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
     internal static readonly ModelSettings Empty = new([], [], null);
 
     public string[]? DisabledTools { get; init; }
+    public AppearanceSettings? Appearance { get; init; }
+    public string? DexterUrl { get; init; }
+    public string? DexterProtectedKey { get; init; }
 
     internal static string FilePath => Path.Combine(BuiltinTools.DataDirectory, "settings.json");
 
     internal bool IsToolEnabled(string name) => DisabledTools?.Contains(name, StringComparer.Ordinal) != true;
 
-    internal IReadOnlyList<ToolSpec> CreateEnabledTools() =>
-        BuiltinTools.Create().Where(tool => IsToolEnabled(tool.Name)).ToArray();
+    internal IReadOnlyList<ToolSpec> CreateEnabledTools(PromptTimers? timers = null, Guid? origin = null)
+    {
+        var tools = BuiltinTools.Create(timers, origin).Where(tool => IsToolEnabled(tool.Name)).ToList();
+        if (IsToolEnabled("computer") && IsToolEnabled(DexterClient.ToolName) &&
+            DexterClient.TryParseUrl(DexterUrl, out var dexter))
+            tools.Add(DexterClient.CreateTool(dexter, DexterProtectedKey));
+        return tools;
+    }
 
     internal static ModelSettings Load(string path)
     {
@@ -55,11 +76,19 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
         Validate();
         if (DefaultModelId is null) return OpenCodeEndpoint.Resolve();
         var model = Models.Single(m => m.Id == DefaultModelId);
+        return ResolveEndpoint(model);
+    }
+
+    internal EndpointInfo ResolveEndpoint(ConfiguredModel model)
+    {
         var provider = Providers.Single(p => p.Id == model.ProviderId);
         return new EndpointInfo(provider.BaseUrl.TrimEnd('/'),
             ProviderKey.Unprotect(provider.ProtectedKey), model.ModelId)
         {
             ConfiguredModelId = model.Id,
+            AcceptsImages = model.AcceptsImages,
+            ThinkingEfforts = model.ThinkingEfforts,
+            ContextTokens = model.ContextTokens,
             Launch = LocalProviderLauncher.IsLocal(provider.BaseUrl) &&
                 !string.IsNullOrWhiteSpace(provider.LaunchCommand)
                     ? new ProviderLaunch(provider.Name, provider.LaunchCommand)
@@ -80,6 +109,8 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
 
     private void Validate()
     {
+        if (DexterUrl is not null && !DexterClient.TryParseUrl(DexterUrl, out _))
+            throw new InvalidDataException("Enter a Dexter ws:// or wss:// URL ending in /ws, without credentials, a query, or a fragment.");
         if (Providers is null || Models is null)
             throw new InvalidDataException("Settings must contain provider and model lists.");
 
@@ -106,6 +137,10 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
                 throw new InvalidDataException("Enter a name and API model ID for each model.");
             if (!modelIds.Add((model.ProviderId, model.ModelId)))
                 throw new InvalidDataException($"The model ID {model.ModelId} is already listed for this provider.");
+            if (model.ThinkingEfforts?.IsValid != true)
+                throw new InvalidDataException($"Enter five thinking effort names and choose a default for {model.Name}.");
+            if (model.ContextTokens is { } contextTokens && contextTokens <= 0)
+                throw new InvalidDataException($"Enter a positive declared context size for {model.Name}, or leave it blank.");
         }
 
         if (DefaultModelId is { } id && !models.Contains(id))

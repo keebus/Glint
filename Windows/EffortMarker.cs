@@ -11,29 +11,41 @@ namespace Glint.Windows;
 /// </summary>
 internal sealed class EffortMarker
 {
-    // One brush per effort level, parallel to PromptEffort.Levels:
-    // low (default) → medium → high → max.
     private static readonly IReadOnlyList<IBrush> LevelBrushes = new IBrush[]
     {
         Brush.Parse("#6E7488"), // gray   — low
         Brush.Parse("#7AA2F7"), // blue   — medium  (!)
         Brush.Parse("#E0AF68"), // yellow — high    (!!)
-        Brush.Parse("#F7768E"), // red    — max     (!!!)
+        Brush.Parse("#FF9E64"), // orange — xhigh   (!!!)
+        Brush.Parse("#F7768E"), // red    — max     (!!!!)
     };
 
     private readonly TextBox _input;
     private readonly TextBlock _icon;
     private string? _promptWatermark;
     private string _commandHint = "";
-    private int _level; // index into LevelBrushes — 0 = low (default)
+    private ThinkingEfforts _efforts = ThinkingEfforts.Standard;
+    private int? _selectedLevel;
     private bool _commandMode;
+
+    public int? SelectedLevel
+    {
+        get => _selectedLevel;
+        set
+        {
+            _selectedLevel = value;
+            UpdateIcon();
+        }
+    }
+
+    private int Level => _selectedLevel ?? _efforts.DefaultLevel;
 
     public EffortMarker(TextBox input, TextBlock icon, InputElement shortcutScope)
     {
         _input = input;
         _icon = icon;
         _promptWatermark = input.Watermark;
-        SetLevel(0);
+        UpdateIcon();
         _input.TextChanged += (_, _) => ConsumeMarker();
         shortcutScope.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
     }
@@ -44,7 +56,13 @@ internal sealed class EffortMarker
         var text = _input.Text;
         if (string.IsNullOrWhiteSpace(text)) text = _commandMode ? null : fallback;
         if (text is null) return null;
-        return _commandMode ? "$" + text : new string('!', _level) + text.Trim();
+        return _commandMode ? "$" + text : text.Trim();
+    }
+
+    public void SetThinkingEfforts(ThinkingEfforts efforts)
+    {
+        _efforts = efforts;
+        UpdateIcon();
     }
 
     public void SetWatermark(string watermark, string commandHint = "")
@@ -55,13 +73,20 @@ internal sealed class EffortMarker
     }
 
     /// <summary>Clears the marker state (fresh prompt).</summary>
-    public void Reset()
+    public void Reset() => RestorePromptMode(null);
+
+    public void ExitCommandMode()
     {
-        if (!_commandMode && _level == 0) return;
+        if (_commandMode) RestorePromptMode(_selectedLevel);
+    }
+
+    private void RestorePromptMode(int? level)
+    {
+        if (!_commandMode && _selectedLevel == level) return;
         _commandMode = false;
         _input.Classes.Remove("command");
         _icon.Text = "❯";
-        SetLevel(0);
+        SelectedLevel = level;
         UpdateWatermark();
     }
 
@@ -75,20 +100,21 @@ internal sealed class EffortMarker
             Key.F2 => 1,
             Key.F3 => 2,
             Key.F4 => 3,
+            Key.F5 => 4,
             _ => -1,
         };
         if (level >= 0 && e.KeyModifiers == KeyModifiers.None)
         {
             ConsumeMarker();
             if (_commandMode) return;
-            SetLevel(level);
+            SelectedLevel = level;
             e.Handled = true;
             return;
         }
 
         if (!_commandMode || !_input.IsFocused || e.Key != Key.Back ||
             !string.IsNullOrEmpty(_input.Text)) return;
-        Reset();
+        ExitCommandMode();
         e.Handled = true;
     }
 
@@ -97,29 +123,29 @@ internal sealed class EffortMarker
         var text = _input.Text;
         if (_commandMode || string.IsNullOrEmpty(text)) return;
 
-        int consumed = 0;
-        while (consumed < text.Length && text[consumed] == '!') consumed++;
+        int consumed = PromptEffort.CountMarkers(text);
         _commandMode = consumed < text.Length && text[consumed] == '$';
         if (consumed == 0 && !_commandMode) return;
 
-        SetLevel(_commandMode ? 0 : Math.Min(_level + consumed, LevelBrushes.Count - 1));
         if (_commandMode)
         {
             consumed++;
             _input.Classes.Add("command");
             _icon.Text = "$";
+            UpdateIcon();
             UpdateWatermark();
         }
+        else SelectedLevel = PromptEffort.Step(Level, consumed);
         var caret = Math.Max(0, _input.CaretIndex - consumed);
         _input.Text = text[consumed..];
         _input.CaretIndex = caret;
     }
 
-    private void SetLevel(int level)
+    private void UpdateIcon()
     {
-        _level = level;
-        _icon.Foreground = LevelBrushes[level];
-        ToolTip.SetTip(_icon, _commandMode ? null : $"Reasoning effort · {PromptEffort.Levels[level]} (F1–F4)");
+        int level = Level;
+        _icon.Foreground = LevelBrushes[_commandMode ? 0 : level];
+        ToolTip.SetTip(_icon, _commandMode ? null : $"Thinking effort · {_efforts.Resolve(level)} (F{level + 1})");
     }
 
     private void UpdateWatermark() => _input.Watermark = _commandMode

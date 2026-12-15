@@ -1,11 +1,13 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Glint.Windows"
              x:Class="Glint.App"
              RequestedThemeVariant="Dark">
   <Application.Resources>
-    <SolidColorBrush x:Key="SessionSurfaceBrush" Color="#0E171F"/>
+    <DataTemplate x:Key="CopyableCaption">
+      <views:CopyableTextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/>
+    </DataTemplate>
   </Application.Resources>
-
   <TrayIcon.Icons>
     <TrayIcons>
       <TrayIcon Icon="avares://Glint/Assets/Glint.ico" ToolTipText="Glint" IsVisible="True"
@@ -24,11 +26,32 @@
   </TrayIcon.Icons>
 
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark"/>
+      </FluentTheme.Palettes>
+    </FluentTheme>
 
     <Style Selector="Button">
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+
+    <Style Selector=":is(Button):not(.customContent):not(ToggleSwitch)">
+      <Setter Property="ContentTemplate" Value="{StaticResource CopyableCaption}"/>
+    </Style>
+    <Style Selector="ToggleSwitch">
+      <Setter Property="OnContentTemplate" Value="{StaticResource CopyableCaption}"/>
+      <Setter Property="OffContentTemplate" Value="{StaticResource CopyableCaption}"/>
+    </Style>
+    <Style Selector="ToggleSwitch:checked /template/ ContentPresenter#PART_OffContentPresenter, ToggleSwitch:unchecked /template/ ContentPresenter#PART_OnContentPresenter">
+      <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
+    <Style Selector="ToolTip">
+      <Setter Property="ContentTemplate" Value="{StaticResource CopyableCaption}"/>
+    </Style>
+    <Style Selector=":is(SelectableTextBlock)">
+      <Setter Property="IsTabStop" Value="False"/>
     </Style>
 
     <Style Selector=":is(TextBlock)[TextWrapping=Wrap]">

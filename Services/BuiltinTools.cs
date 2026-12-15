@@ -19,6 +19,7 @@ public sealed class ToolSpec
 
     /// <summary>Short human-readable status line for the progress overlay.</summary>
     public required Func<string, string> Describe { get; init; }
+    internal bool UsesDesktop { get; init; }
 
     internal ToolSpecDto ToDto() => new()
     {
@@ -30,7 +31,7 @@ public sealed class ToolSpec
 /// The typical local coding / computer-use tool set:
 /// list_directory, read_file, write_file, edit_file, glob, search,
 /// run_shell, fetch_url, web_search, open_path, computer,
-/// remember, forget.
+/// remember, forget, and timer tools in the resident desktop app.
 ///
 /// The tools live in partial-class parts grouped by domain:
 /// <c>BuiltinTools.FileTools.cs</c>, <c>BuiltinTools.WebTools.cs</c>,
@@ -70,7 +71,9 @@ public static partial class BuiltinTools
         return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     }
 
-    public static IReadOnlyList<ToolSpec> Create()
+    public static IReadOnlyList<ToolSpec> Create() => Create(timers: null);
+
+    internal static IReadOnlyList<ToolSpec> Create(PromptTimers? timers, Guid? origin = null)
     {
         var ctx = new ToolContext(WorkingDirectory)
         {
@@ -97,6 +100,9 @@ public static partial class BuiltinTools
             Computer(),
             Remember(),
             Forget(),
+            CreateSkill(),
+            DeleteSkill(),
+            .. (timers is null ? [] : new[] { SchedulePrompt(timers, origin), ListTimers(timers), CancelTimer(timers) }),
         ];
     }
 

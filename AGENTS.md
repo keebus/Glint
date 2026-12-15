@@ -20,7 +20,8 @@ a summary card; clicking it opens the session window where the conversation can 
   root builds both); `Glint.csproj` excludes `Glint.Cli/**` from its compile globs.
 - `App.axaml.cs` — orchestration: hotkey, tray icon (Open · Settings · Start/Stop server · Quit),
   compact session, and shared computer-use frame. `App.Session.cs` owns the window,
-  runner, and history for each session.
+  runner, and history for each session. `App.Scheduling.cs` admits one prompt run at a
+  time and dispatches due timers when the desktop runner is free.
 - `Windows/SessionWindow` — one window per session. It animates position and height
   and fades between its views. Ctrl+Shift+H starts at center, submit docks it at the
   top, and opening the conversation expands it. Local provider startup confirmation is inline.
@@ -73,7 +74,37 @@ a summary card; clicking it opens the session window where the conversation can 
   for `stream_options.include_usage`, so each turn carries a real generation
   measurement (`AssistantTurn.Stats` → `TurnStats`: completion tokens from the
   usage chunk over the request's measured wall time; null when the endpoint
-  doesn't report usage).
+  doesn't report usage). The usage chunk's `prompt_tokens`/`total_tokens` ride
+  along on `TurnStats` (`ActiveTokens`) as compaction's server-reported anchor.
+  `GetContextWindowAsync` reads the endpoint-declared window once per client
+  (cached) from model metadata — llama.cpp `meta.n_ctx`, vLLM `max_model_len`,
+  hosted `context_length`/`context_window`, OpenCode-style `limit` — trying the
+  single-model route, then `/models`.
+- **Context compaction** (in `AgentRunner`, Codex/OpenCode-style): when the
+  estimated active context reaches the trigger derived from the model's
+  **declared** window, the older history is replaced by a model-written
+  handoff summary marked with `SummaryPrefix`, keeping the system prompt and a
+  recent verbatim tail (≤15k tokens, cut only where tool calls/results stay
+  together; screenshots are never tail heads and never enter the summary
+  request — they render as placeholders). Checked before the first turn of a
+  run, at every mid-run round boundary, and before the wrap-up call; a
+  provider "too long" rejection triggers one forced compaction + retry even
+  with no declared window. Usage accounting anchors on the last reported
+  `prompt+completion` and estimates only the delta since; failed/aborted
+  compactions cool down instead of retrying every round, and the run's
+  rollback mark is re-pointed at its prompt object after a compaction.
+  Trigger = window − max(10% of window, min(16k, window/4)): 90% on large
+  windows (Codex), earlier on small local windows so a reply still fits.
+  Declared-window precedence: CLI `--context-tokens` → per-model **Declared
+  context** setting (`ConfiguredModel.ContextTokens`, Settings → Models) → `GLINT_CONTEXT_TOKENS`
+  → OpenCode `limit.context`/`limit.input` for the automatic endpoint (only
+  when the env model/URL overrides still match that config entry) → the
+  endpoint's own model metadata. Nothing declared anywhere → no automatic
+  compaction (overflow recovery still applies); Glint never guesses a window.
+  The visible transcript is untouched — compaction is model-visible history
+  only, and debug logs record the summary (`COMPACTED`) plus before/after
+  estimates. There is no manual `/compact`: the GUI composer is not a command
+  line, and the automatic pass fires at the same safe points the harnesses use.
 - `Services/Cli.cs` — the shared command-line front end: `CliOptions` parsing
   (workdir, effort, max-rounds, debug/log, stream, quiet, prompt positional args,
   help/version), separate usage texts (`PrintCliUsage` / `PrintGuiUsage`) and
@@ -88,7 +119,7 @@ a summary card; clicking it opens the session window where the conversation can 
   encoder (no packages), `SendInput` mouse/keyboard injection, window
   enumeration/focus. Pure physical-pixel virtual-desktop space; dependency-free
   (compiles into standalone test harnesses).
-- `Services/BuiltinTools.cs` — the 13 tools: facade (`Create`, workdir, shared helpers) +
+- `Services/BuiltinTools.cs` — tool facade (`Create`, workdir, shared helpers) +
   domain partials `BuiltinTools.FileTools.cs` (list_directory, read_file, write_file,
   edit_file, glob, search — glob/search skip `.git`/`.vs`/`bin`/`obj`/`node_modules` and
   bound the regex with a match timeout + search budget), `BuiltinTools.WebTools.cs`
@@ -100,16 +131,20 @@ a summary card; clicking it opens the session window where the conversation can 
   (computer: screenshot, click/drag/scroll, type, key/hotkey, list/focus windows —
   13 actions behind one tool) and `BuiltinTools.MemoryTools.cs` (remember, forget —
   the memory skills, backed by `MemoryStore`).
+- `Services/BuiltinTools.TimerTools.cs` — desktop tools `schedule_prompt`, `list_timers`,
+  and `cancel_timer`, backed by one in-memory `PromptTimers` list for the resident app.
+  A due prompt follows its originating conversation while it is expanded or starts in
+  a fresh compact session. Repeating intervals skip missed ticks and retain their cadence.
 - `Services/MemoryStore.cs` — long-term memory: `%APPDATA%\Glint\memory.md` (override:
   `GLINT_MEMORY`), one `- ` bullet line per note, entries capped at 500 chars. The
   remember/forget tools mutate it; `AgentRunner` appends `SystemSection()` (the
   convention + current entries) to the system prompt of every run and refreshes the
   live session's system message when memory changes mid-session (only when it differs).
   An explicit persistence exception, by user request.
-- `Services/PromptEffort.cs` — the leading-`!` effort-marker convention, owned in one
-  place (GUI submissions and CLI prompts both go through `PromptEffort.Split`): default
-  `low`, `!` medium, `!!` high, `!!!` max; the prompt-box ❯ icon shows the level by
-  color (gray → blue → yellow → red — `EffortMarker`).
+- `Services/PromptEffort.cs` — five thinking levels with per-model names and a default.
+  F1–F5 select a level directly. Each leading `!` steps up from the current or default
+  level, capped at F5. `EffortMarker` colors the prompt-box ❯ by level
+  (gray → blue → yellow → orange → red).
 - `Windows/Transcript.cs` — session-transcript exchange formatting (`❯ prompt` blocks),
   shared by App and ConversationView so preview and finished transcript never drift;
   `SplitExchanges` cuts a transcript back into its ❯-delimited exchanges so each
@@ -143,9 +178,34 @@ dotnet build -c Release -m:1   # Glint.slnx: builds both projects
 Kill the running instance **before rebuilding** (it locks the exe):
 `Get-Process Glint | Stop-Process -Force`. The app is headless until the hotkey is pressed.
 
-**After finishing any task: always kill the running instance and relaunch the freshly
-built exe** so what's resident is always the latest build. Relaunch detached:
-`Start-Process bin\Release\net10.0\Glint.exe`.
+**After finishing any task, relaunch the freshly built exe** so the resident
+instance is current. On Windows, check the launch path with
+`icacls .\bin\Release\net10.0\Glint.exe`. For an ordinary checkout, relaunch
+the build with `Start-Process .\bin\Release\net10.0\Glint.exe -WindowStyle Hidden`.
+
+**Missing tray icon in a Codex checkout.** Check the executable's integrity
+label before changing tray code. A sandboxed checkout can pass an inherited
+`Low Mandatory Level` label to `Glint.exe`. Windows then runs Glint at low
+integrity and Explorer can reject its tray registration with access denied.
+The process can stay resident with no icon. If the build output has that label,
+publish from the successful Release build to a normal per-user Programs folder.
+Use approved access to write outside the workspace when required.
+
+```powershell
+$glintPublish = Join-Path $env:LOCALAPPDATA 'Programs\Glint-LocalBuild'
+dotnet publish .\Glint.csproj -c Release -m:1 --no-build --no-restore -o $glintPublish
+if ($LASTEXITCODE -ne 0) { throw 'Glint publish failed.' }
+$glintExe = Join-Path $glintPublish 'Glint.exe'
+icacls $glintExe
+```
+
+Once the published executable has normal integrity, launch it with
+`Start-Process -FilePath $glintExe -Verb Open -WindowStyle Hidden`.
+If SmartScreen prompts for the unsigned build, let the user make the choice in
+Windows. After launch, verify that the expected executable is resident and that
+the Glint tray menu is available, including in the notification-area overflow.
+`Shell_NotifyIconGetRect` returning `S_OK` for Glint's notification icon also
+confirms shell registration.
 
 `Glint.exe` is a pure WinExe (no console window, terminal launches return immediately);
 `Glint.Cli.exe` is console-subsystem so shells wait for it and exit codes work.
@@ -160,10 +220,10 @@ ScreenCaptureKit, input uses Core Graphics, and both share the desktop's logical
 
 - `Glint.Cli.exe "prompt"` — headless run with the full tool set: answer → stdout,
   progress → stderr (deduplicated), Ctrl+C cancels. Suite: `--workdir`,
-  `--effort low|medium|high|max`, `--max-rounds`, `--debug`, `--log <path>`,
+  `--effort low|medium|high|xhigh|max`, `--max-rounds`, `--debug`, `--log <path>`,
   `--stream`, `--quiet`, `--help`, `--version`. A leading `!` steps effort up
-  (`!` medium · `!!` high · `!!!` max; default `low`, ignored when `--effort` is
-  given); stdin is read when redirected or with `-`. Exit codes: 0 ok · 1 error ·
+  from the model's default, capped at the fifth level. `--effort` selects a level
+  directly. Stdin is read when redirected or with `-`. Exit codes: 0 ok · 1 error ·
   2 usage · 130 cancelled. `GLINT_DEBUG=1` / `GLINT_LOG=<path>` mirror the flags.
   `Glint.exe` is the resident agent — a prompt passed to it is redirected with a
   note pointing at Glint.Cli.exe.
@@ -199,7 +259,7 @@ ScreenCaptureKit, input uses Core Graphics, and both share the desktop's logical
   desktop at a time. While the computer-use frame is up, real-keyboard Esc cancels the
   request that owns it and keeps its session open. Injected Esc still reaches the app being driven.
 - **No Windows toasts** — the top window is the report surface. Conversation history
-  stays in memory. Persistence is limited to opt-in debug logs in `%TEMP%\Glint`,
+  and timers stay in memory. Persistence is limited to opt-in debug logs in `%TEMP%\Glint`,
   explicit notes in `memory.md`, and the saved provider and model settings.
 - Continuation runs start in the expanded session. Double-clicking its header
   can dock the same window and show live progress without interrupting the run.

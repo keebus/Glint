@@ -1,22 +1,23 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Glint.Windows"
              x:Class="Glint.Windows.RunView">
   <Grid x:Name="CardLayout" Margin="18,14">
     <StackPanel x:Name="ProgressBody" Spacing="6">
-      <TextBlock x:Name="StatusLine" TextTrimming="CharacterEllipsis">
-        <TextBlock.Transitions>
+      <views:CopyableTextBlock x:Name="StatusLine" TextTrimming="CharacterEllipsis">
+        <views:CopyableTextBlock.Transitions>
           <Transitions>
             <DoubleTransition Property="Opacity" Duration="0:0:0.10"/>
           </Transitions>
-        </TextBlock.Transitions>
-      </TextBlock>
-      <TextBlock x:Name="StreamText" IsVisible="False" TextWrapping="Wrap"
+        </views:CopyableTextBlock.Transitions>
+      </views:CopyableTextBlock>
+      <views:CopyableTextBlock x:Name="StreamText" IsVisible="False" TextWrapping="Wrap"
                  MaxLines="2" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
     <ScrollViewer x:Name="SummaryBody" IsVisible="False" VerticalAlignment="Center" MaxHeight="160"
                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
       <StackPanel x:Name="SummaryContent" Spacing="6">
-        <TextBlock x:Name="SummaryLabel" Foreground="#99E2C4" FontSize="13.125"
+        <views:CopyableTextBlock x:Name="SummaryLabel" Foreground="{DynamicResource ThemeSummaryLabel}" FontSize="13.125"
                    FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"/>
         <StackPanel x:Name="SummaryHost"/>
       </StackPanel>

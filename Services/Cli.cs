@@ -6,8 +6,9 @@ namespace Glint.Services;
 public sealed record CliOptions
 {
     public string? Workdir { get; init; }
-    public string? Effort { get; init; }       // low | medium | high | max
+    public string? Effort { get; init; }       // low | medium | high | xhigh | max
     public int? MaxRounds { get; init; }
+    public int? ContextTokens { get; init; } // declared context window override (compaction)
     public bool Debug { get; init; }
     public string? LogPath { get; init; }       // implies Debug
     public bool Quiet { get; init; }
@@ -44,7 +45,7 @@ public static class Cli
     public static CliOptions Parse(string[] args)
     {
         string? workdir = null, effort = null, logPath = null;
-        int? maxRounds = null;
+        int? maxRounds = null, contextTokens = null;
         bool debug = false, quiet = false, stream = false;
         bool help = false, version = false;
         var positional = new List<string>();
@@ -74,9 +75,9 @@ public static class Cli
                     break;
                 case "-e": case "--effort":
                     effort = Require(args, ref i, "--effort").ToLowerInvariant();
-                    if (effort is not ("low" or "medium" or "high" or "max"))
+                    if (!ThinkingEfforts.Standard.Levels.Contains(effort))
                         throw new CliUsageException(
-                            $"--effort: expected low, medium, high or max, got '{effort}'");
+                            $"--effort: expected low, medium, high, xhigh or max, got '{effort}'");
                     break;
                 case "-m": case "--max-rounds":
                     string rounds = Require(args, ref i, "--max-rounds");
@@ -84,6 +85,13 @@ public static class Cli
                         throw new CliUsageException(
                             $"--max-rounds: expected a positive integer, got '{rounds}'");
                     maxRounds = n;
+                    break;
+                case "--context-tokens":
+                    string tokens = Require(args, ref i, "--context-tokens");
+                    if (!int.TryParse(tokens, out int window) || window <= 0)
+                        throw new CliUsageException(
+                            $"--context-tokens: expected a positive integer, got '{tokens}'");
+                    contextTokens = window;
                     break;
                 case "--":
                     positional.AddRange(args[(i + 1)..]);
@@ -134,6 +142,7 @@ public static class Cli
             Workdir = workdir,
             Effort = effort,
             MaxRounds = maxRounds,
+            ContextTokens = contextTokens,
             Debug = debug,
             LogPath = logPath,
             Quiet = quiet,
@@ -162,8 +171,9 @@ public static class Cli
 
             Options:
               -w, --workdir <dir>      agent working directory (default: GLINT_WORKDIR, else user profile)
-              -e, --effort <level>     reasoning effort: low | medium | high | max (default: low)
+              -e, --effort <level>     thinking level: low | medium | high | xhigh | max
               -m, --max-rounds <n>     tool-round budget per run (default: 64)
+                  --context-tokens <n> declared model context size for compaction (overrides settings; handy for testing with a small window)
               -d, --debug              write a full session log — thinking, tool calls and results
                   --log <path>         debug log file (implies --debug; default: {LogDirectory})
                   --stream             stream the reply to stdout while it generates
@@ -171,8 +181,8 @@ public static class Cli
               -h, --help               show this help
                   --version            show version
 
-            A leading '!' steps the reasoning effort up: ! medium · !! high · !!! max
-            (default low; ignored when --effort is given).
+            Each leading '!' steps up from the model's default thinking level, up to max.
+            --effort selects a level directly and passes any leading '!' through as text.
 
             The answer goes to stdout, progress to stderr — so
               {ExecutableName} "summarize README.md" > answer.md
@@ -180,6 +190,7 @@ public static class Cli
 
             Environment:
               GLINT_BASE_URL / GLINT_API_KEY / GLINT_MODEL   automatic endpoint overrides
+              GLINT_CONTEXT_TOKENS                           declared model context size (compaction)
               GLINT_WORKDIR                                  default agent working directory
               GLINT_DEBUG=1                                  enable debug logging
               GLINT_LOG=<path>                               debug log path (implies GLINT_DEBUG)
@@ -211,10 +222,17 @@ public static class Cli
 
             Environment:
               GLINT_BASE_URL / GLINT_API_KEY / GLINT_MODEL   automatic endpoint overrides
+              GLINT_CONTEXT_TOKENS                           declared model context size (compaction)
               GLINT_WORKDIR                                  default agent working directory
               GLINT_DEBUG=1                                  enable debug logging
               GLINT_LOG=<path>                               debug log path (implies GLINT_DEBUG)
             """);
+    }
+
+    private static string ResolveExplicitEffort(ThinkingEfforts efforts, string name)
+    {
+        int level = Array.IndexOf(ThinkingEfforts.Standard.Levels, name);
+        return level >= 0 ? efforts.Resolve(level) : name;
     }
 
     /// <summary>
@@ -244,17 +262,14 @@ public static class Cli
             return 2;
         }
 
-        // Leading "!" markers step the effort up (! medium · !! high · !!! max;
-        // same convention as the GUI), unless --effort was given explicitly.
-        // The markers are not part of the prompt the model sees (PromptEffort
-        // owns the rule).
-        var (modelPrompt, effort) = PromptEffort.Split(prompt, opts.Effort);
+        var (modelPrompt, markers) = opts.Effort is null ? PromptEffort.Split(prompt) : (prompt, 0);
         if (string.IsNullOrWhiteSpace(modelPrompt))
         {
             await WarnAsync("empty prompt (the '!' marker alone is not a prompt)");
             return 2;
         }
 
+        if (OperatingSystem.IsWindows()) ComputerUse.EnablePhysicalPixels();
         BuiltinTools.Configure(opts.Workdir);
         var workdir = BuiltinTools.WorkingDirectory;
         ModelSettings settings;
@@ -269,7 +284,17 @@ public static class Cli
             await WarnAsync($"could not read {ModelSettings.FilePath}: {ex.Message}");
             return 1;
         }
-        var llm = new LlmClient(endpoint);
+        // An explicit --context-tokens wins over every declared source
+        // (per-model setting, GLINT_CONTEXT_TOKENS, endpoint metadata) —
+        // it exists so a run can be forced against a small window, e.g.
+        // to exercise compaction in tests.
+        if (opts.ContextTokens is { } contextTokens)
+            endpoint = endpoint with { ContextTokens = contextTokens };
+        var efforts = endpoint.ThinkingEfforts;
+        var effort = opts.Effort is { } explicitEffort
+            ? ResolveExplicitEffort(efforts, explicitEffort)
+            : efforts.Resolve(PromptEffort.Step(efforts.DefaultLevel, markers));
+        using var llm = new LlmClient(endpoint);
         var tools = settings.CreateEnabledTools();
         var runner = new AgentRunner(llm, tools, workdir)
         {
@@ -312,7 +337,7 @@ public static class Cli
         int exit = 0;
         try
         {
-            var final = await runner.RunAsync(modelPrompt, cts.Token, effort);
+            var final = await runner.RunAsync(llm, modelPrompt, cts.Token, effort, models: settings);
             if (opts.Stream) Console.Out.WriteLine(); // end the streamed line
             else Console.Out.WriteLine(final);
         }

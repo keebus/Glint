@@ -8,12 +8,12 @@ internal static class SessionText
     public static readonly MarkdownStyle Transcript = new()
     {
         FontSize = 16.875,
-        Foreground = Brush.Parse("#ECF6FC"),
-        Muted = Brush.Parse("#A1B4C7"),
-        UserForeground = Brush.Parse("#92EEFA"),
-        CodeForeground = Brush.Parse("#F0D19E"),
-        CodeBackground = Brush.Parse("#182631"),
-        LinkForeground = Brush.Parse("#92EEFA"),
+        Foreground = GlintTheme.Brush("ThemeText"),
+        Muted = GlintTheme.Brush("ThemeMuted"),
+        UserForeground = GlintTheme.Brush("ThemeAccent"),
+        CodeForeground = GlintTheme.Brush("ThemeCode"),
+        CodeBackground = GlintTheme.Brush("ThemeCodeSurface"),
+        LinkForeground = GlintTheme.Brush("ThemeAccent"),
     };
 
     public static void StyleStatus(TextBlock text)

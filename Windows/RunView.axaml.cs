@@ -12,15 +12,17 @@ public partial class RunView : UserControl
     private static readonly MarkdownStyle SummaryStyle = new()
     {
         FontSize = 15.625,
-        Foreground = Brush.Parse("#ECF6FC"),
-        Muted = Brush.Parse("#A1B4C7"),
-        CodeForeground = Brush.Parse("#F0D19E"),
-        CodeBackground = Brush.Parse("#182631"),
-        LinkForeground = Brush.Parse("#92EEFA"),
+        Foreground = GlintTheme.Brush("ThemeText"),
+        Muted = GlintTheme.Brush("ThemeMuted"),
+        CodeForeground = GlintTheme.Brush("ThemeCode"),
+        CodeBackground = GlintTheme.Brush("ThemeCodeSurface"),
+        LinkForeground = GlintTheme.Brush("ThemeAccent"),
     };
 
     private readonly DispatcherTimer _statusFade = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private readonly AssistantReplySelection _summarySelection;
     private string _nextStatus = "";
+    private string _nextStream = "";
     private bool _animateStatus;
 
     internal event Action? ContentSizeChanged;
@@ -28,6 +30,7 @@ public partial class RunView : UserControl
     public RunView()
     {
         InitializeComponent();
+        _summarySelection = new AssistantReplySelection(this, SummaryBody, SummaryHost);
         SessionText.StyleStatus(StatusLine);
         StreamText.FontSize = SessionText.Transcript.FontSize;
         StreamText.Foreground = SessionText.Transcript.Foreground;
@@ -45,6 +48,7 @@ public partial class RunView : UserControl
     {
         if (status == _nextStatus) return;
         _nextStatus = status;
+        if (CopyableTextBlock.DeferRefresh(StatusLine, FinishStatusFade)) return;
         if (!_animateStatus)
         {
             FinishStatusFade();
@@ -65,29 +69,36 @@ public partial class RunView : UserControl
     private void FinishStatusFade()
     {
         _statusFade.Stop();
+        StatusLine.Opacity = 1;
+        if (CopyableTextBlock.DeferRefresh(StatusLine, FinishStatusFade)) return;
         if (StatusLine.Text != _nextStatus)
         {
             StatusLine.Text = _nextStatus;
             ContentSizeChanged?.Invoke();
         }
-        StatusLine.Opacity = 1;
     }
 
     public void SetStream(string stream)
     {
-        stream = stream.TrimEnd();
-        if (StreamText.Text == stream) return;
+        _nextStream = stream.TrimEnd();
+        ApplyStream();
+    }
 
-        StreamText.Text = stream;
-        StreamText.IsVisible = stream.Length > 0;
+    private void ApplyStream()
+    {
+        if (StreamText.Text == _nextStream || CopyableTextBlock.DeferRefresh(StreamText, ApplyStream)) return;
+
+        StreamText.Text = _nextStream;
+        StreamText.IsVisible = _nextStream.Length > 0;
         ContentSizeChanged?.Invoke();
     }
 
     public void ShowSummary(string text, string label)
     {
+        _summarySelection.Clear();
         SummaryHost.Children.Clear();
         SummaryLabel.Text = label;
-        SummaryHost.Children.Add(MarkdownRenderer.Render(text, SummaryStyle));
+        SummaryHost.Children.Add(MarkdownRenderer.RenderReply(text, SummaryStyle));
         SummaryBody.Offset = default;
 
         // The window measures the card before the next layout pass propagates the new content size.
