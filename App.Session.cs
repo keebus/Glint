@@ -32,12 +32,14 @@ public partial class App
         private bool _closed;
         private bool _hasComputer;
         private bool _canSteer;
+        private bool _queuePaused;
         private bool _restoreDockedConversation;
         private (string Text, string Label) _summary = ("", "New conversation");
 
         public bool IsExpanded { get; private set; }
         public bool IsPromptOpen => _window.IsPromptOpen;
         public bool HasRun => _run is not null;
+        public bool HasQueue => _queued.Count > 0;
         public Guid ConversationId { get; private set; } = Guid.NewGuid();
         private bool IsSummarizing => _replyToSummarize is not null || _summaryRequest is not null;
 
@@ -57,6 +59,10 @@ public partial class App
             };
             _runner.StatusChanged += status => PostRunUpdate(() => _window.SetStatus(status));
             _runner.DeltaText += delta => PostRunUpdate(() => _window.AppendStream(delta));
+            _runner.StreamReset += () => PostRunUpdate(() =>
+            {
+                if (_runActivity is { } activity) _window.ClearStream(activity);
+            });
             _runner.IntermediateReply += RecordIntermediateReply;
             _runner.SteeringApplied += RecordSteering;
             _runner.ToolActivityChanged += RecordActivity;
@@ -103,6 +109,7 @@ public partial class App
             _runner.BeginSession();
             _transcript.Clear();
             _queued.Clear();
+            _queuePaused = false;
             _pendingSteering.Clear();
             _debugNoteShown = false;
             _restoreDockedConversation = false;
@@ -136,7 +143,8 @@ public partial class App
 
         public void StartScheduled(string prompt)
         {
-            var (text, markers) = prompt.StartsWith('$') ? (prompt, 0) : PromptEffort.Split(prompt);
+            var (text, markers) = PromptEffort.Split(prompt);
+            if (!IsExpanded) _window.ShowActivated = false;
             int level = PromptEffort.Step(_connection.Endpoint.ThinkingEfforts.DefaultLevel, markers);
             _ = RunAsync(new PromptSubmission(text, [], level), continuation: IsExpanded, scheduled: true);
         }
@@ -146,7 +154,7 @@ public partial class App
             if (_closed || _resetPending) return false;
             if (mode == FollowUpMode.Steer)
             {
-                if (!_canSteer || _run?.IsCancellationRequested != false || submission.Text.StartsWith('$'))
+                if (!_canSteer || _run?.IsCancellationRequested != false || submission.IsCommand)
                     return false;
                 _pendingSteering.Add(submission);
                 ShowPendingMessages();
@@ -166,12 +174,14 @@ public partial class App
         {
             if (index < 0 || index >= _queued.Count) return;
             _queued.RemoveAt(index);
+            if (_queued.Count == 0) _queuePaused = false;
             ShowPendingMessages();
         }
 
         private void StartNextQueued()
         {
             if (_closed || _resetPending || _run is not null || _queued.Count == 0) return;
+            _queuePaused = false;
             var next = _queued[0];
             _queued.RemoveAt(0);
             Submit(next);
@@ -317,7 +327,6 @@ public partial class App
         {
             if (_closed || _resetPending || _runActivity is not { } activity) return;
             activity.RecordUpdate(text);
-            PostRunUpdate(() => _window.ClearStream(activity));
         }
 
         private async Task BeforeComputerUseAsync(CancellationToken ct)
@@ -338,8 +347,7 @@ public partial class App
             var connection = _connection;
             var settings = _app._settings;
             var tools = settings.CreateEnabledTools(_app._timers, ConversationId);
-            var prompt = submission.Text;
-            var command = prompt.StartsWith('$') ? prompt[1..] : null;
+            var command = submission.IsCommand ? submission.Text : null;
             var effort = connection.Endpoint.ThinkingEfforts.Resolve(submission.EffortLevel);
             var modelPrompt = submission.Message;
             var runPrompt = submission.DisplayText;
@@ -473,7 +481,10 @@ public partial class App
                     _app._computerGate.Release();
                 }
                 FlushDebugLog();
-                if (completed && _queued.Count > 0) Dispatcher.UIThread.Post(StartNextQueued);
+                // A timer can run between queued messages, including while the
+                // queue is paused after cancellation. Preserve that distinction.
+                if (!completed && _queued.Count > 0) _queuePaused = true;
+                if (completed && !_queuePaused && _queued.Count > 0) Dispatcher.UIThread.Post(StartNextQueued);
                 if (entered) _app.LeaveRun(scheduled);
             }
         }
@@ -513,7 +524,7 @@ public partial class App
 
         private async Task GenerateTitleAsync(LlmClient client, string prompt, string response)
         {
-            using var request = new CancellationTokenSource();
+            using var request = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             _titleRequest = request;
             try
             {

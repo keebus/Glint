@@ -49,14 +49,14 @@ public static class MarkdownRenderer
 
     // ---- block-level patterns ----
     private static readonly Regex HeadingRx = new(
-        @"^\s{0,3}(?<level>#{1,6})\s+(?<text>.*?)\s*#*\s*$", RegexOptions.Compiled);
+        @"^\s{0,3}(?<level>#{1,6})\s+(?<text>.*)$", RegexOptions.NonBacktracking);
     private static readonly Regex HrRx = new(
         @"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$", RegexOptions.Compiled);
     private static readonly Regex ListRx = new(
         @"^(?<indent>[\t ]*)(?<marker>[-*+]|\d{1,9}[.)])(?<space>[\t ]+)(?<content>.*)$",
         RegexOptions.Compiled);
     private static readonly Regex TableDelimRx = new(
-        @"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$", RegexOptions.Compiled);
+        @"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$", RegexOptions.NonBacktracking);
 
     // ---- inline patterns (order matters: code, bold before italic) ----
     private static readonly Regex InlineRx = new(
@@ -70,7 +70,9 @@ public static class MarkdownRenderer
         RegexOptions.Compiled);
 
     /// <summary>Renders markdown into a stack panel of block controls.</summary>
-    public static StackPanel Render(string? markdown, MarkdownStyle style)
+    public static StackPanel Render(string? markdown, MarkdownStyle style) => Render(markdown, style, 0);
+
+    private static StackPanel Render(string? markdown, MarkdownStyle style, int quoteDepth)
     {
         var root = new StackPanel();
         if (string.IsNullOrWhiteSpace(markdown)) return root;
@@ -94,8 +96,10 @@ public static class MarkdownRenderer
             var hm = HeadingRx.Match(line);
             if (hm.Success)
             {
-                root.Children.Add(BuildHeading(
-                    hm.Groups["level"].Value.Length, hm.Groups["text"].Value, style));
+                var heading = hm.Groups["text"].Value.TrimEnd();
+                var title = heading.TrimEnd('#');
+                if (title.Length > 0 && char.IsWhiteSpace(title[^1])) heading = title.TrimEnd();
+                root.Children.Add(BuildHeading(hm.Groups["level"].Value.Length, heading, style));
                 i++;
                 continue;
             }
@@ -110,7 +114,7 @@ public static class MarkdownRenderer
             if (line.TrimStart().StartsWith('>'))
             {
                 var (quote, next) = CollectQuote(lines, i);
-                root.Children.Add(BuildQuote(quote, style));
+                root.Children.Add(BuildQuote(quote, style, quoteDepth));
                 i = next;
                 continue;
             }
@@ -126,7 +130,11 @@ public static class MarkdownRenderer
             if (IsTableStart(lines, i))
             {
                 var (rows, next) = CollectTable(lines, i);
-                root.Children.Add(BuildTable(rows, style));
+                // One unusually wide row must not multiply every other row into
+                // thousands of empty controls. Keep the original text selectable.
+                root.Children.Add((long)rows.Count * rows.Max(row => row.Length) > 1024
+                    ? BuildCodeBlock(string.Join("\n", lines[i..next]), style)
+                    : BuildTable(rows, style));
                 i = next;
                 continue;
             }
@@ -335,14 +343,16 @@ public static class MarkdownRenderer
         };
     }
 
-    private static Control BuildQuote(string text, MarkdownStyle style)
+    private static Control BuildQuote(string text, MarkdownStyle style, int depth)
     {
         var muted = style with { Foreground = style.MutedOrForeground };
         return new Border
         {
             Padding = new Thickness(15, 2, 12, 2),
             Margin = new Thickness(0, style.FontSize * 0.3, 0, style.FontSize * 0.6),
-            Child = Render(text, muted),
+            BorderBrush = style.MutedOrForeground,
+            BorderThickness = new Thickness(2, 0, 0, 0),
+            Child = depth < 6 ? Render(text, muted, depth + 1) : BuildParagraph(text, muted),
         };
     }
 

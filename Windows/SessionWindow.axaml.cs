@@ -101,6 +101,7 @@ public partial class SessionWindow : Window
         ConversationPane.RemoveQueued += index => RemoveQueued?.Invoke(index);
         ConversationPane.ResumeQueue += () => ResumeQueue?.Invoke();
         ConversationPane.Dismissed += Close;
+        ConversationPane.StopRequested += () => EscapePressed?.Invoke();
         SummaryPane.SetSummaryMode(true);
 
         PropertyChanged += (_, e) =>
@@ -498,7 +499,7 @@ public partial class SessionWindow : Window
             SwapView();
             _panes[_shown].Opacity = _animate ? 0 : 1;
             Show();
-            Activate();
+            if (ShowActivated) Activate();
             FocusView();
         }
         else if (_shown != view)

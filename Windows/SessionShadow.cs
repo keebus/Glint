@@ -65,65 +65,19 @@ internal sealed class SessionShadow : IDisposable
         return false;
     }
 
-    private bool Draw(NativeMethods.POINT position, int width, int height, int margin, double scale)
-    {
-        var size = new NativeMethods.SIZE { cx = width + 2 * margin, cy = height + 2 * margin };
-        var info = new SKImageInfo(size.cx, size.cy, SKColorType.Bgra8888, SKAlphaType.Premul);
-        var header = new NativeMethods.BITMAPINFOHEADER
+    private bool Draw(NativeMethods.POINT position, int width, int height, int margin, double scale) =>
+        LayeredWindow.Draw(_window, position, width + 2 * margin, height + 2 * margin, canvas =>
         {
-            biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
-            biWidth = size.cx,
-            biHeight = -size.cy,
-            biPlanes = 1,
-            biBitCount = 32,
-            biCompression = NativeMethods.BI_RGB,
-        };
-        var screen = NativeMethods.GetDC(IntPtr.Zero);
-        if (screen == IntPtr.Zero) return false;
-        var bitmap = IntPtr.Zero;
-        var memory = IntPtr.Zero;
-        try
-        {
-            bitmap = NativeMethods.CreateDIBSection(screen, ref header, NativeMethods.DIB_RGB_COLORS,
-                out var pixels, IntPtr.Zero, 0);
-            if (bitmap == IntPtr.Zero) return false;
-
-            using (var surface = SKSurface.Create(info, pixels, info.RowBytes))
-            {
-                if (surface is null) return false;
-                var radius = (float)(SessionWindow.SurfaceCornerRadius * scale);
-                using var card = new SKRoundRect(new SKRect(margin, margin, margin + width, margin + height),
-                    radius, radius);
-                var sigma = (float)(6 * scale);
-                using var filter = SKImageFilter.CreateDropShadowOnly(0, sigma, sigma, sigma,
-                    new SKColor(0, 0, 0, 153));
-                using var paint = new SKPaint { IsAntialias = true, ImageFilter = filter };
-                surface.Canvas.Clear(SKColors.Transparent);
-                surface.Canvas.ClipRoundRect(card, SKClipOperation.Difference, antialias: true);
-                surface.Canvas.DrawRoundRect(card, paint);
-                surface.Canvas.Flush();
-            }
-
-            memory = NativeMethods.CreateCompatibleDC(screen);
-            if (memory == IntPtr.Zero) return false;
-            NativeMethods.SelectObject(memory, bitmap);
-            var source = new NativeMethods.POINT();
-            var blend = new NativeMethods.BLENDFUNCTION
-            {
-                BlendOp = NativeMethods.AC_SRC_OVER,
-                SourceConstantAlpha = 255,
-                AlphaFormat = NativeMethods.AC_SRC_ALPHA,
-            };
-            return NativeMethods.UpdateLayeredWindow(_window, screen, ref position, ref size, memory,
-                ref source, 0, ref blend, NativeMethods.ULW_ALPHA);
-        }
-        finally
-        {
-            if (memory != IntPtr.Zero) NativeMethods.DeleteDC(memory);
-            if (bitmap != IntPtr.Zero) NativeMethods.DeleteObject(bitmap);
-            NativeMethods.ReleaseDC(IntPtr.Zero, screen);
-        }
-    }
+            var radius = (float)(SessionWindow.SurfaceCornerRadius * scale);
+            using var card = new SKRoundRect(new SKRect(margin, margin, margin + width, margin + height),
+                radius, radius);
+            var sigma = (float)(6 * scale);
+            using var filter = SKImageFilter.CreateDropShadowOnly(0, sigma, sigma, sigma,
+                new SKColor(0, 0, 0, 153));
+            using var paint = new SKPaint { IsAntialias = true, ImageFilter = filter };
+            canvas.ClipRoundRect(card, SKClipOperation.Difference, antialias: true);
+            canvas.DrawRoundRect(card, paint);
+        });
 
     public void Dispose()
     {

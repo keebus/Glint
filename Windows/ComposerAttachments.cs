@@ -47,13 +47,13 @@ internal sealed class ComposerAttachments
         if (_busy || _input.IsReadOnly) return null;
         var text = effort.GetSubmission(_attachments.Count > 0 ? "Help me with these attachments." : null);
         if (text is null) return null;
-        if (text.StartsWith('$') && _attachments.Count > 0)
+        if (effort.IsCommand && _attachments.Count > 0)
         {
             SetError("Remove attachments before running a shell command.");
             return null;
         }
 
-        return new PromptSubmission(text, _attachments.ToArray(), effort.SelectedLevel);
+        return new PromptSubmission(text, _attachments.ToArray(), effort.SelectedLevel, effort.IsCommand);
     }
 
     public void Clear()

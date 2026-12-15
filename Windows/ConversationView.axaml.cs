@@ -1,3 +1,4 @@
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -18,6 +19,7 @@ public partial class ConversationView : UserControl
     internal event Action<int>? RemoveQueued;
     internal event Action? ResumeQueue;
     public event Action? Dismissed;
+    internal event Action? StopRequested;
 
     private string? _title;
     private readonly EffortMarker _effort;
@@ -32,10 +34,11 @@ public partial class ConversationView : UserControl
     private StackPanel? _liveExchange;
     private ActivityView? _liveActivity;
     private string? _livePrompt;
-    private string _stream = "";
+    private readonly StringBuilder _stream = new();
     private string _liveStatus = "";
     private bool _showLiveStatus;
     private bool _renderQueued;
+    private bool _scrollQueued;
     private bool _running;
     private bool _canSteer;
     private string _idleWatermark = "Ask a follow-up…";
@@ -48,6 +51,14 @@ public partial class ConversationView : UserControl
         _attachments = new ComposerAttachments(Prompt, AttachButton, AttachmentList, AttachmentError);
         Prompt.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
         ResumeQueueButton.Click += (_, _) => ResumeQueue?.Invoke();
+        StopButton.Click += (_, _) => StopRequested?.Invoke();
+        LatestButton.Click += (_, _) =>
+        {
+            _replySelection.Clear();
+            ScrollTranscriptToEnd();
+            FocusInput();
+        };
+        TranscriptScroll.ScrollChanged += (_, _) => LatestButton.IsVisible = DistanceFromEnd > 80;
         ComposerHost.SizeChanged += (_, _) =>
         {
             if (Prompt.IsFocused) ScrollTranscriptToEnd();
@@ -85,7 +96,7 @@ public partial class ConversationView : UserControl
                 panel.Children.Add(new ActivityView(exchange.Activity));
             }
             panel.Children.Add(BuildResponse(exchange.Response, hasActivity));
-            if (exchange.Stats is { } stats) panel.Children.Add(BuildStatsLine(stats));
+            panel.Children.Add(BuildFooter(exchange));
             TranscriptBody.Children.Add(panel);
         }
         restoreSelection?.Invoke();
@@ -132,7 +143,7 @@ public partial class ConversationView : UserControl
     internal void BeginRun(string prompt, RunActivity activity, string status, string stream = "")
     {
         _livePrompt = prompt;
-        _stream = stream;
+        _stream.Clear().Append(stream);
         _liveExchange = BuildPrompt(prompt);
         _liveActivity = new ActivityView(activity, showUpdates: false);
         if (_liveActivity.IsVisible) TightenPromptSpacing(_liveExchange);
@@ -162,7 +173,7 @@ public partial class ConversationView : UserControl
     public void AppendStream(string delta)
     {
         if (_liveExchange is null) return;
-        _stream += delta;
+        _stream.Append(delta);
         if (_showLiveStatus)
         {
             _showLiveStatus = false;
@@ -180,7 +191,7 @@ public partial class ConversationView : UserControl
 
     internal void ClearStream(RunActivity activity)
     {
-        _stream = "";
+        _stream.Clear();
         AppendLiveUpdates(activity);
         RenderStream();
     }
@@ -219,6 +230,7 @@ public partial class ConversationView : UserControl
         IReadOnlyList<PromptSubmission> queue)
     {
         _running = running;
+        StopButton.IsVisible = running;
         _canSteer = canSteer;
         UpdatePromptWatermark();
         PendingHost.IsVisible = steering.Count > 0 || queue.Count > 0;
@@ -264,7 +276,7 @@ public partial class ConversationView : UserControl
         _liveExchange = null;
         _liveActivity = null;
         _livePrompt = null;
-        _stream = "";
+        _stream.Clear();
         _liveUpdates.Children.Clear();
         _liveResponse.Content = null;
         return restoreSelection;
@@ -295,8 +307,9 @@ public partial class ConversationView : UserControl
         return body;
     }
 
-    private bool IsNearEnd =>
-        TranscriptScroll.Extent.Height - TranscriptScroll.Viewport.Height - TranscriptScroll.Offset.Y < 36 &&
+    private double DistanceFromEnd => TranscriptScroll.Extent.Height - TranscriptScroll.Viewport.Height - TranscriptScroll.Offset.Y;
+
+    private bool IsNearEnd => DistanceFromEnd < 36 &&
         !_replySelection.IsActive && CopyableTextBlock.ActiveSelection(TranscriptBody) is null;
 
     private void RenderStream()
@@ -304,22 +317,50 @@ public partial class ConversationView : UserControl
         if (_liveExchange is null || _replySelection.DeferRefresh(_liveResponse, RenderStream) ||
             CopyableTextBlock.DeferRefresh(_liveResponse, RenderStream)) return;
         bool follow = IsNearEnd;
-        _liveResponse.Content = _stream.Length == 0 ? null : BuildResponse(_stream, _liveActivity?.IsVisible == true);
+        _liveResponse.Content = _stream.Length == 0 ? null : BuildResponse(_stream.ToString(), _liveActivity?.IsVisible == true);
         if (follow) ScrollTranscriptToEnd();
+    }
+
+    private Grid BuildFooter(TranscriptExchange exchange)
+    {
+        var copy = new Button
+        {
+            Content = "Copy reply", Classes = { "action" }, FontSize = 12.75,
+            Padding = new Thickness(8, 3), MinHeight = 26,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+        };
+        ToolTip.SetTip(copy, "Copy just this reply as Markdown");
+        copy.Click += async (_, _) => await CopyAsync(copy, exchange.Response);
+        var footer = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            ColumnSpacing = 10, Margin = new Thickness(0, 0, 0, 14), Children = { copy },
+        };
+        if (exchange.Stats is { } stats)
+        {
+            var label = BuildStatsLine(stats);
+            Grid.SetColumn(label, 1);
+            footer.Children.Add(label);
+        }
+        return footer;
     }
 
     private static TextBlock BuildStatsLine(TurnStats stats)
     {
         double rate = stats.TokensPerSecond;
         string rateText = rate >= 100 ? rate.ToString("F0") : rate.ToString("F1");
-        return new CopyableTextBlock
+        var label = new CopyableTextBlock
         {
             Text = $"{stats.CompletionTokens:N0} tokens · {stats.Elapsed.TotalSeconds:F1}s · {rateText} tok/s",
             FontSize = 12.75,
             Foreground = GlintTheme.Brush("ThemeMuted"),
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-            Margin = new Thickness(0, 2, 0, 8),
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        if (stats.ActiveTokens is { } active)
+            ToolTip.SetTip(label, $"{active:N0} total tokens reported for this request, including the reply");
+        return label;
     }
 
     private void QueueRender()
@@ -367,7 +408,7 @@ public partial class ConversationView : UserControl
     private void Submit(FollowUpMode mode)
     {
         if (_attachments.GetSubmission(_effort) is not { } submission) return;
-        if (mode == FollowUpMode.Steer && submission.Text.StartsWith('$'))
+        if (mode == FollowUpMode.Steer && submission.IsCommand)
         {
             _attachments.SetError($"Press {QueueShortcut} to queue the shell command.");
             return;
@@ -381,29 +422,41 @@ public partial class ConversationView : UserControl
 
     private async void OnCopyClick(object? sender, RoutedEventArgs e)
     {
+        var exchanges = _transcript.Select(exchange => exchange.Markdown.TrimEnd());
+        if (_livePrompt is not null) exchanges = exchanges.Append($"❯ {_livePrompt}\n\n{_stream}".TrimEnd());
+        await CopyAsync(CopyButton, string.Join("\n\n", exchanges));
+    }
+
+    private async Task CopyAsync(Button button, string text)
+    {
+        if (!button.IsEnabled) return;
+        button.IsEnabled = false;
+        var original = button.Content;
         try
         {
-            var topLevel = TopLevel.GetTopLevel(this);
-            if (topLevel?.Clipboard != null)
-            {
-                var exchanges = _transcript.Select(exchange => exchange.Markdown.TrimEnd());
-                if (_livePrompt is not null) exchanges = exchanges.Append($"❯ {_livePrompt}\n\n{_stream}".TrimEnd());
-                await topLevel.Clipboard.SetTextAsync(string.Join("\n\n", exchanges));
-            }
+            if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+                throw new InvalidOperationException("Clipboard unavailable.");
+            await clipboard.SetTextAsync(text);
+            button.Content = "Copied ✓";
         }
         catch
         {
-            // Clipboard is best effort.
+            button.Content = "Copy failed";
         }
-
-        CopyButton.Content = "Copied ✓";
         await Task.Delay(1100);
-        CopyButton.Content = "Copy";
+        button.Content = original;
+        button.IsEnabled = true;
     }
 
     private void ScrollTranscriptToEnd()
     {
-        Dispatcher.UIThread.Post(() => TranscriptScroll.ScrollToEnd(), DispatcherPriority.Loaded);
+        if (_scrollQueued) return;
+        _scrollQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _scrollQueued = false;
+            TranscriptScroll.ScrollToEnd();
+        }, DispatcherPriority.Loaded);
     }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Dismissed?.Invoke();

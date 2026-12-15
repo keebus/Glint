@@ -47,7 +47,7 @@
     </Style>
   </UserControl.Styles>
   <Grid RowDefinitions="Auto,*">
-    <Grid x:Name="Header" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10"
+    <Grid x:Name="Header" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="10"
           Margin="18,12,12,12" Background="Transparent">
       <Border Classes="signalTile" Width="32" Height="32">
         <TextBlock Text="✦" FontSize="17.5" Foreground="{DynamicResource ThemeAccent}"
@@ -59,8 +59,13 @@
       <TextBlock x:Name="ModelNotice" Grid.Column="1" FontSize="16" FontWeight="SemiBold"
                  Foreground="{DynamicResource ThemePrimary}" HorizontalAlignment="Left" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                  IsVisible="False" AutomationProperties.LiveSetting="Polite"/>
-      <Button x:Name="CopyButton" Grid.Column="2" Classes="action" Content="Copy" ContentTemplate="{x:Null}" Click="OnCopyClick"/>
-      <Button Grid.Column="3" Classes="action" Content="✕" ContentTemplate="{x:Null}" Click="OnCloseClick"
+      <Button x:Name="LatestButton" Grid.Column="2" Classes="action" Content="↓ Latest" IsVisible="False"
+              ToolTip.Tip="Jump to the latest message" AutomationProperties.Name="Jump to latest message"/>
+      <Button x:Name="StopButton" Grid.Column="3" Classes="action" Content="Stop" IsVisible="False"
+              Foreground="{DynamicResource ThemeWarning}" ToolTip.Tip="Stop this run (Esc)"/>
+      <Button x:Name="CopyButton" Grid.Column="4" Classes="action" Content="Copy" ContentTemplate="{x:Null}"
+              ToolTip.Tip="Copy conversation as Markdown" Click="OnCopyClick"/>
+      <Button Grid.Column="5" Classes="action" Content="✕" ContentTemplate="{x:Null}" Click="OnCloseClick"
               AutomationProperties.Name="Close Glint"/>
     </Grid>
 

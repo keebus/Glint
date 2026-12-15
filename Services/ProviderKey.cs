@@ -12,6 +12,8 @@ internal static class ProviderKey
     internal static string? Protect(string? key)
     {
         if (string.IsNullOrEmpty(key)) return null;
+        if (key.Any(char.IsControl))
+            throw new InvalidDataException("The API key contains a line break or control character.");
         var bytes = Encoding.UTF8.GetBytes(key);
         return OperatingSystem.IsMacOS() ? MacProviderKey.Store(bytes) :
             Convert.ToBase64String(Transform(bytes, protect: true));

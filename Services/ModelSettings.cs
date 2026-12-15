@@ -107,6 +107,11 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
         error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
             or CryptographicException or FormatException;
 
+    internal static bool IsValidBaseUrl(string? baseUrl) =>
+        Uri.TryCreate(baseUrl, UriKind.Absolute, out var url) &&
+        url.Scheme is "http" or "https" && url.Host.Length > 0 &&
+        url.UserInfo.Length == 0 && url.Query.Length == 0 && url.Fragment.Length == 0;
+
     private void Validate()
     {
         if (DexterUrl is not null && !DexterClient.TryParseUrl(DexterUrl, out _))
@@ -121,9 +126,7 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
                 throw new InvalidDataException("Each provider must have a unique ID.");
             if (string.IsNullOrWhiteSpace(provider.Name))
                 throw new InvalidDataException("Enter a name for each provider.");
-            if (!Uri.TryCreate(provider.BaseUrl, UriKind.Absolute, out var url) ||
-                url.Scheme is not ("http" or "https") || url.Host.Length == 0 ||
-                url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0)
+            if (!IsValidBaseUrl(provider.BaseUrl))
                 throw new InvalidDataException($"Enter an HTTP or HTTPS API base URL for {provider.Name}, without credentials, a query, or a fragment.");
         }
 

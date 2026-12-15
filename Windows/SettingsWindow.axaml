@@ -194,12 +194,21 @@
                 </StackPanel>
                 <views:CopyableTextBlock Classes="field" Text="API key (optional)"/>
                 <Border Classes="field">
-                  <TextBox Text="{Binding NewKey, Mode=TwoWay}" PasswordChar="●" Watermark="{Binding KeyHint}"
+                  <local:ApiKeyTextBox Text="{Binding NewKey, Mode=TwoWay}" PasswordChar="●" Watermark="{Binding KeyHint}"
                            AutomationProperties.Name="API key"/>
                 </Border>
-                <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
-                  <Button Content="Clear key" Click="OnClearKey"/>
-                  <Button Grid.Column="1" Content="Remove provider" Click="OnRemoveProvider"/>
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,0">
+                  <Button x:Name="FindModelsButton" Content="Find models" Click="OnFindModels"
+                          ToolTip.Tip="Check this provider and load its model IDs"/>
+                  <Button Grid.Column="1" Content="Clear key" Click="OnClearKey"/>
+                  <Button Grid.Column="2" Content="Remove provider" Click="OnRemoveProvider"/>
+                </Grid>
+                <views:CopyableTextBlock x:Name="ModelLookupStatus" Classes="muted" IsVisible="False"
+                                         AutomationProperties.LiveSetting="Polite"/>
+                <Grid x:Name="ModelLookupResults" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="False">
+                  <ComboBox x:Name="FoundModels" HorizontalAlignment="Stretch" AutomationProperties.Name="Available model IDs"
+                            ItemTemplate="{StaticResource CopyableCaption}"/>
+                  <Button Grid.Column="1" Content="Add model" Click="OnAddFoundModel"/>
                 </Grid>
               </StackPanel>
             </Border>

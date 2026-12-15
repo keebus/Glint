@@ -280,7 +280,11 @@ public partial class App : Application
     private void ShowComputerFrame(Session session)
     {
         if (OperatingSystem.IsMacOS()) MacComputerUse.GlintShowFrames();
-        else _computerFrame.Show();
+        else if (!_computerFrame.Show())
+        {
+            _computerFrame.Hide();
+            throw new AgentException("Windows could not show the computer-use frame. Desktop control was stopped.");
+        }
         Volatile.Write(ref _computerSession, session);
         if (_hotkeys is not null) _hotkeys.ComputerUseArmed = true;
     }

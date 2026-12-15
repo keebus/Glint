@@ -46,7 +46,10 @@ public partial class App
 
     private void DispatchDuePrompt(bool ignoreWaiters = false)
     {
-        if (_activeRun is not null || (!ignoreWaiters && _waitingRuns > 0) || _connection is null ||
+        // Never replace a draft (including a native attachment picker) with a timer.
+        // Leave the tick pending so it can still be cancelled while the user types.
+        if (_activeRun is not null || _compactSession is { IsPromptOpen: true } ||
+            (!ignoreWaiters && _waitingRuns > 0) || _connection is null ||
             _timers.TakeDue(DateTimeOffset.UtcNow) is not { } timer)
             return;
 
@@ -54,8 +57,8 @@ public partial class App
             open.IsExpanded && !open.HasRun);
         if (session is null)
         {
-            // Preserve a submitted prompt that's waiting for the global run slot.
-            if (_compactSession is { IsExpanded: false, HasRun: true } waiting)
+            // Preserve waiting submissions and paused queues when replacing the card.
+            if (_compactSession is { IsExpanded: false } waiting && (waiting.HasRun || waiting.HasQueue))
                 waiting.Expand();
             session = _newSession!();
             SetCompactSession(session);

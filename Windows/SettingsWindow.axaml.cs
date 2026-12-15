@@ -26,6 +26,7 @@ internal partial class SettingsWindow : Window
         _tools = BuiltinTools.Create(timers).Select(tool => new ToolDraft(tool)).ToArray();
         InitializeComponent();
         Opened += (_, _) => this.ExcludeFromCapture();
+        Closed += (_, _) => ClearModelLookup();
         ProviderList.ItemsSource = _providers;
         ModelList.ItemsSource = _models;
         ModelProviderBox.ItemsSource = _providers;
@@ -79,7 +80,10 @@ internal partial class SettingsWindow : Window
 
     private void OnProviderSelected(object? sender, SelectionChangedEventArgs e)
     {
+        ClearModelLookup();
+        if (ProviderEditor.DataContext is ProviderDraft previous) previous.PropertyChanged -= OnProviderChanged;
         ProviderEditor.DataContext = ProviderList.SelectedItem;
+        if (ProviderList.SelectedItem is ProviderDraft current) current.PropertyChanged += OnProviderChanged;
         ProviderEditor.IsVisible = ProviderList.SelectedItem is not null;
     }
 
@@ -274,6 +278,8 @@ internal partial class SettingsWindow : Window
     {
         private string? _protectedKey = provider.ProtectedKey;
         private string _baseUrl = provider.BaseUrl;
+        private string? _newKey;
+        private readonly string _savedUrl = provider.BaseUrl;
         public Guid Id { get; } = provider.Id;
         public string BaseUrl
         {
@@ -288,7 +294,16 @@ internal partial class SettingsWindow : Window
         public bool IsLocal => LocalProviderLauncher.IsLocal(BaseUrl?.Trim());
         public string? LaunchCommand { get; set; } = provider.LaunchCommand;
         public string LaunchHint => OperatingSystem.IsWindows() ? "Enter a Command Prompt command" : "Enter a zsh command";
-        public string? NewKey { get; set; }
+        public string? NewKey
+        {
+            get => _newKey;
+            set
+            {
+                if (_newKey == value) return;
+                _newKey = value;
+                Notify(nameof(NewKey));
+            }
+        }
         public string KeyHint => _protectedKey is not null ? "Saved key · enter replacement" : "Enter an API key";
 
         public void ClearKey()
@@ -299,12 +314,21 @@ internal partial class SettingsWindow : Window
             Notify(nameof(KeyHint));
         }
 
+        private string? SavedKey()
+        {
+            if (_protectedKey is not null && _savedUrl.TrimEnd('/') != BaseUrl?.Trim().TrimEnd('/'))
+                throw new InvalidDataException($"The API address for {Name} changed. Clear the saved key or enter a new one.");
+            return _protectedKey;
+        }
+
+        public string? LookupKey() => string.IsNullOrWhiteSpace(NewKey) ? ProviderKey.Unprotect(SavedKey()) : NewKey.Trim();
+
         public ModelProvider ToSettings(List<string> newKeyReferences)
         {
             var protectedKey = ProviderKey.Protect(NewKey?.Trim());
             if (protectedKey is not null) newKeyReferences.Add(protectedKey);
             return new ModelProvider(Id, Name?.Trim() ?? "", BaseUrl?.Trim() ?? "",
-                protectedKey ?? _protectedKey, IsLocal ? LaunchCommand?.Trim() : null);
+                protectedKey ?? SavedKey(), IsLocal ? LaunchCommand?.Trim() : null);
         }
     }
 

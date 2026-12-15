@@ -33,7 +33,7 @@ public static partial class BuiltinTools
     private static ToolResult AddTimer(PromptTimers timers, Guid? origin, JsonElement args, CancellationToken ct)
     {
         var prompt = StrArg(args, "prompt")?.Trim();
-        if (string.IsNullOrEmpty(prompt))
+        if (string.IsNullOrEmpty(prompt) || PromptEffort.Split(prompt).Prompt.Length == 0)
             return new ToolResult("Give a non-empty prompt to run.", true);
 
         bool hasTime = args.TryGetProperty("run_at", out _);

@@ -27,6 +27,7 @@ internal sealed class EffortMarker
     private ThinkingEfforts _efforts = ThinkingEfforts.Standard;
     private int? _selectedLevel;
     private bool _commandMode;
+    public bool IsCommand => _commandMode;
 
     public int? SelectedLevel
     {
@@ -56,7 +57,7 @@ internal sealed class EffortMarker
         var text = _input.Text;
         if (string.IsNullOrWhiteSpace(text)) text = _commandMode ? null : fallback;
         if (text is null) return null;
-        return _commandMode ? "$" + text : text.Trim();
+        return _commandMode ? text : text.Trim();
     }
 
     public void SetThinkingEfforts(ThinkingEfforts efforts)

@@ -29,7 +29,7 @@ internal partial class SettingsWindow
         if (UserSkillList.SelectedItem is not SkillStore.Skill skill) return;
         try
         {
-            var text = File.ReadAllText(skill.Path);
+            var text = File.ReadAllText(skill.Path).ReplaceLineEndings("\n");
             int header = text.IndexOf("\n---\n", StringComparison.Ordinal);
             UserSkillText.Text = (header < 0 ? text : text[(header + 5)..]).Trim();
         }

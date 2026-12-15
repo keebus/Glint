@@ -26,7 +26,7 @@ public partial class PromptView : UserControl
         Input.TextChanged += (_, _) => ContentSizeChanged?.Invoke();
         Input.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key != Key.Enter || e.KeyModifiers == KeyModifiers.Shift) return;
+            if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
             e.Handled = true;
             Submit();
         }, RoutingStrategies.Tunnel);

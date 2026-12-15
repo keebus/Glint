@@ -11,6 +11,7 @@ internal partial class SettingsWindow
 {
     private const string InvalidDexterUrl = "Enter a ws:// or wss:// URL ending in /ws, without credentials, a query, or a fragment.";
     private string? _dexterProtectedKey;
+    private string? _savedDexterUrl;
     private CancellationTokenSource? _dexterTest;
 
     private string? DexterUrl => DexterUrlBox.Text?.Trim() is { Length: > 0 } url ? url : null;
@@ -19,6 +20,7 @@ internal partial class SettingsWindow
     private void LoadSpecialistSettings(ModelSettings settings)
     {
         _dexterProtectedKey = settings.DexterProtectedKey;
+        _savedDexterUrl = settings.DexterUrl;
         DexterUrlBox.Text = settings.DexterUrl;
         // Existing configurations enabled Dexter by supplying a URL unless the tool was disabled.
         DexterToggle.IsChecked = settings.DexterUrl is not null && settings.IsToolEnabled(DexterClient.ToolName);
@@ -84,9 +86,16 @@ internal partial class SettingsWindow
         DexterConnectionChanged();
     }
 
+    private string? SavedDexterKey()
+    {
+        if (_dexterProtectedKey is not null && _savedDexterUrl != DexterUrl)
+            throw new InvalidDataException("The Dexter address changed. Clear the saved key or enter a new one.");
+        return _dexterProtectedKey;
+    }
+
     private string? SaveDexterKey(List<string> newKeys)
     {
-        if (NewDexterKey is not { } key) return _dexterProtectedKey;
+        if (NewDexterKey is not { } key) return SavedDexterKey();
         var protectedKey = ProviderKey.Protect(key);
         if (protectedKey is not null) newKeys.Add(protectedKey);
         return protectedKey;
@@ -103,7 +112,7 @@ internal partial class SettingsWindow
         ShowDexterResult("Checking Dexter server…", "ThemeSettingsMuted");
         try
         {
-            var key = NewDexterKey ?? ProviderKey.Unprotect(_dexterProtectedKey);
+            var key = NewDexterKey ?? ProviderKey.Unprotect(SavedDexterKey());
             await DexterClient.TestConnectionAsync(address, key, timeout.Token);
             if (!test.IsCancellationRequested) ShowDexterResult("Connected to a compatible Dexter server.", "ThemeSummaryLabel");
         }

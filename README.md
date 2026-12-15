@@ -15,7 +15,7 @@ Download the ZIP for your platform and processor from [GitHub Releases](https://
 
 1. Open **Settings** from Glint’s tray or menu-bar icon.
 2. In **Providers**, add **Local**, **OpenRouter**, or a **Custom** OpenAI-compatible provider. Enter the API base URL, such as `http://127.0.0.1:8080/v1`, and an API key if the provider requires one.
-3. In **Models**, add a model using the exact API model ID your provider expects. Choose **Set as default** and **Save changes**.
+3. Select **Find models**, pick an ID, and choose **Add model**. If your provider does not list models, enter its exact API model ID in **Models**. Choose **Set as default** and **Save changes**.
 4. Press **Ctrl+Shift+H**, type a prompt, and press **Enter**.
 
 For a loopback provider, you can add a **Launch command** in Command Prompt syntax on Windows or zsh syntax on macOS. When Glint detects that the provider is offline, it asks before running the command, then waits for a successful response from the provider's `/models` route. The menu can also start the selected provider and stop a process Glint launched.
@@ -35,6 +35,9 @@ To start Glint automatically at sign-in, add a shortcut to `Glint.exe` in `shell
 | **Drag / double-click the header** | Move the expanded window or dock it at the top. An active request continues while docked. |
 | **Ctrl+N** / **⌘N** | Start a new conversation in the same window. |
 | **Esc** | Stop the active request or close an idle session. |
+| **Stop** | Cancel the current run while keeping the conversation open. |
+| **↓ Latest** | Jump back to the newest message after scrolling up. |
+| **Copy reply** / **Copy** | Copy one reply or the conversation as Markdown. |
 
 Press **F1–F5** in either prompt editor to select a thinking level. In **Settings → Models**, edit the five effort names your provider expects and choose a default for each model. The built-in names are `low`, `medium`, `high`, `xhigh`, and `max`. Each leading `!` steps up one level from the current selection, stopping at F5. New conversations start at the model's default, and the selected level carries over to follow-ups. Type `$` first to run a command directly and include its output in the conversation. Glint uses PowerShell on Windows and zsh on macOS.
 
@@ -65,6 +68,8 @@ Use a Basalt model as the planner by adding its OpenAI-compatible `/v1` endpoint
 Ask the desktop app to run a prompt once (“In 10 minutes, check whether the build finished”) or on a fixed interval (“Every hour, check whether the build finished”). Glint runs one prompt at a time. A due prompt waits for the current run to finish, then continues in the conversation that scheduled it if that conversation is still expanded. Otherwise, Glint opens a new compact card.
 
 Ask “List my timers” or “Cancel the build timer” from any desktop conversation. Cancelling removes future runs, including a tick still waiting to start. Repeating timers keep their original cadence and run once for missed ticks. The timer list stays in memory until Glint quits.
+
+Timers wait while the prompt bar is open so a draft or file picker stays intact. Scheduled text always goes to the model, including text beginning with `$`. Direct shell mode belongs to the interactive composer.
 
 ## Skills
 
@@ -97,6 +102,7 @@ Use `--effort low|medium|high|xhigh|max` to select one of the model's five think
 | `GLINT_CONTEXT_TOKENS` | Declare the model's maximum context size for automatic compaction. |
 | `GLINT_DEXTER_API_KEY` | Supply a fallback bearer token when Dexter has no saved key. |
 | `GLINT_WORKDIR` | Set a default working directory. `--workdir` takes precedence. |
+| `GLINT_DATA_DIR` | Set an absolute directory for Glint settings, skills and memory. `GLINT_MEMORY` can override the memory file separately. |
 | `GLINT_DEBUG` / `GLINT_LOG` | Enable debug logs or choose the log path. |
 | `GLINT_SEARCH_PROVIDER` / `GLINT_SEARXNG_URL` | Select `duckduckgo` or `searxng` for web search. For SearXNG, use an instance with JSON search enabled. |
 
@@ -125,6 +131,12 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). On
 - **Windows.** Run `dotnet build -c Release -m:1`, then open `bin\Release\net10.0\Glint.exe`.
 - **macOS.** Run `dotnet build -c Release -m:1`, then run `./bin/Release/net10.0/Glint`. To produce a self-contained app bundle and ZIP, run `bash Mac/package.sh v0.2.5 osx-arm64` on Apple silicon or use `osx-x64` on an Intel Mac.
 
+## Run the checks
+
+After a Release build, run `dotnet run --project Glint.Tests -c Release --no-build` for offline service checks. They use a temporary profile, disposable files and scripted model replies.
+
+On Windows, append `-- --ui` for Avalonia control checks. Run `pwsh -File Scripts/Test-ContextCompaction.ps1` with Python on PATH for end-to-end CLI checks against a loopback server.
+
 ## Repository layout
 
 | Path | Contents |
@@ -133,5 +145,6 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). On
 | [Windows/](Windows/) | Avalonia views, session window, and Markdown renderer. |
 | [Services/](Services/) | Model client, agent loop, tooling, settings, and logging. |
 | [Glint.Cli/](Glint.Cli/) | Console entry point. |
+| [Glint.Tests/](Glint.Tests/) | Offline service and desktop checks. |
 | [Mac/](Mac/) | Native macOS desktop tools and app bundle packaging. |
 | [AGENTS.md](AGENTS.md) | Architecture notes and development workflow. |
