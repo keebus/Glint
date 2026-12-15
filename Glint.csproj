@@ -12,6 +12,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>0.2.5</Version>
     <Description>Glint — quick-run agent for Windows and macOS</Description>
+    <!-- Avoid walking downloaded tools, published builds and nested projects. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;Glint.Cli/**;Glint.Tests/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,11 +23,8 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
   </ItemGroup>
 
-  <!-- The CLI lives in a separate console-subsystem project (Glint.Cli) that
-       references this one; keep its sources out of this project's default
-       compile globs. -->
   <ItemGroup>
-    <Compile Remove="Glint.Cli/**" />
+    <InternalsVisibleTo Include="Glint.Tests" />
   </ItemGroup>
 
   <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">

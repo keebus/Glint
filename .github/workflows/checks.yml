@@ -1,0 +1,34 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build Glint.slnx -c Release -m:1
+      - run: dotnet run --project Glint.Tests -c Release --no-build
+      - name: Check desktop controls
+        if: runner.os == 'Windows'
+        run: dotnet run --project Glint.Tests -c Release --no-build -- --ui
+      - name: Exercise CLI compaction
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./Scripts/Test-ContextCompaction.ps1

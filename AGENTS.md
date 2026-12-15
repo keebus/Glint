@@ -91,8 +91,9 @@ a summary card; clicking it opens the session window where the conversation can 
   provider "too long" rejection triggers one forced compaction + retry even
   with no declared window. Usage accounting anchors on the last reported
   `prompt+completion` and estimates only the delta since; failed/aborted
-  compactions cool down instead of retrying every round, and the run's
-  rollback mark is re-pointed at its prompt object after a compaction.
+  compactions cool down instead of retrying every round. A run works on a
+  shallow copy and commits history only on success, so cancellation restores
+  the pre-run conversation even when the prompt itself was summarized.
   Trigger = window − max(10% of window, min(16k, window/4)): 90% on large
   windows (Codex), earlier on small local windows so a reply still fits.
   Declared-window precedence: CLI `--context-tokens` → per-model **Declared
@@ -170,7 +171,7 @@ a summary card; clicking it opens the session window where the conversation can 
 ## Build & run
 
 ```powershell
-dotnet build -c Release -m:1   # Glint.slnx: builds both projects
+dotnet build -c Release -m:1   # Glint.slnx builds the GUI, CLI and offline checks
 # GUI exe: bin\Release\net10.0\Glint.exe (WinExe)
 # CLI exe: Glint.Cli\bin\Release\net10.0\Glint.Cli.exe (console)
 ```
@@ -329,6 +330,12 @@ The `computer` tool gives the agent eyes and hands on the desktop. On Windows:
   the process (zero-trace rule applies).
 
 ## Testing notes
+
+- `dotnet run --project Glint.Tests -c Release --no-build` runs offline service
+  checks. On Windows append `-- --ui` for desktop checks, or `-- --ui --overlay`
+  to also briefly show and close the blue computer-use frame.
+- `pwsh -File Scripts/Test-ContextCompaction.ps1` runs the CLI against a
+  loopback Python stub with isolated Glint and OpenCode configuration.
 
 - CLI smoke tests run headlessly against the local endpoint:
   `Glint.Cli.exe --debug "..."` — check the exit code and the `%TEMP%\Glint\*.log`
