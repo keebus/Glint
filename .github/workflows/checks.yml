@@ -23,6 +23,25 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - name: Install LLVM 22 for the voice helpers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # The runner's bundled Clang 20 is rejected by the current MSVC STL
+          # (STL1000: expected Clang 22 or newer), so fetch a pinned LLVM 22.
+          $url = 'https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.0/clang%2Bllvm-22.1.0-x86_64-pc-windows-msvc.tar.xz'
+          $archive = Join-Path $env:RUNNER_TEMP 'llvm.tar.xz'
+          curl.exe -fL --retry 3 -o $archive $url
+          if ($LASTEXITCODE -ne 0) { throw 'LLVM download failed.' }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '2dd6a6c990865f98766dec58cce1cbfba48e5affc0098e5b1fff96c2f1d23e81') { throw 'LLVM checksum mismatch.' }
+          tar.exe -xf $archive -C $env:RUNNER_TEMP
+          $extracted = Get-ChildItem $env:RUNNER_TEMP -Directory -Filter 'clang+llvm-22.1.0-x86_64-pc-windows-msvc' | Select-Object -First 1
+          if (-not $extracted) { throw 'LLVM archive layout unexpected.' }
+          $llvmRoot = Join-Path $env:RUNNER_TEMP 'llvm-22.1.0'
+          Move-Item $extracted.FullName $llvmRoot
+          # Glint.csproj uses $(DarianCompiler) unquoted in its Exec commands.
+          "DarianCompiler=`"$llvmRoot\bin\clang++.exe`"" >> $env:GITHUB_ENV
+          & "$llvmRoot\bin\clang++.exe" --version | Select-Object -First 1
       - run: dotnet build Glint.slnx -c Release -m:1
       - run: dotnet run --project Glint.Tests -c Release --no-build
       - name: Check desktop controls
