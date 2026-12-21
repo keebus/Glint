@@ -33,6 +33,25 @@ internal static class UiChecks
         }
         var settings = new SettingsWindow(ModelSettings.FilePath, new PromptTimers());
         check(settings.FindControl<Button>("FindModelsButton") != null, "provider discovery control loads");
+        var navigation = settings.FindControl<ListBox>("Navigation")!;
+        navigation.SelectedItem = settings.FindControl<ListBoxItem>("VoiceNav");
+        check(settings.FindControl<StackPanel>("VoicePanel")!.IsVisible &&
+            settings.FindControl<CheckBox>("VoiceEnabled")!.IsChecked == false &&
+            settings.FindControl<NumericUpDown>("VoiceRate")!.Value == 100 &&
+            settings.FindControl<ComboBox>("VoiceModelBox") is { ItemCount: 4, SelectedIndex: 0 } &&
+            !Directory.Exists(Path.Combine(BuiltinTools.DataDirectory, "voice")),
+            "voice settings default to off without loading assets");
+        check(RunView.SpeechText("**Ready**. Open the [report](https://example.com/report).") ==
+            "Ready. Open the report.", "speech takes the displayed text from markdown");
+        settings.FindControl<ListBox>("Navigation")!.SelectedItem = settings.FindControl<ListBoxItem>("ToolsNav");
+        var toolsPanel = settings.FindControl<StackPanel>("ToolsPanel")!;
+        var gmailPanel = settings.FindControl<Border>("GoogleServicesPanel")!;
+        var connectGmail = settings.FindControl<Button>("GoogleConnectButton")!;
+        bool bundled = GoogleOAuthClient.HasBundledClient;
+        check(toolsPanel.IsVisible && toolsPanel.Children.LastOrDefault() == gmailPanel &&
+            connectGmail.IsEnabled && (string?)connectGmail.Content == (bundled ? "Connect Gmail" : "Import OAuth client") &&
+            settings.FindControl<Button>("GoogleSetupGuideButton")!.IsVisible != bundled &&
+            !settings.FindControl<Button>("GoogleDisconnectButton")!.IsVisible, "Google connection controls appear at the bottom of Tools");
         var view = new ConversationView();
         view.ShowPendingMessages(true, true, [], []);
         check(view.FindControl<Button>("StopButton")!.IsVisible, "stop available during a run");

@@ -16,8 +16,6 @@
           <NativeMenu>
             <NativeMenuItem Header="Open" Click="OnTrayOpen" />
             <NativeMenuItem Header="Settings…" Click="OnTraySettings" />
-            <NativeMenuItem Header="Start server" Click="OnTrayStartServer" IsVisible="False" />
-            <NativeMenuItem Header="Stop server" Click="OnTrayStopServer" IsVisible="False" />
             <NativeMenuItem Header="Quit" Click="OnTrayQuit" />
           </NativeMenu>
         </TrayIcon.Menu>
@@ -37,7 +35,8 @@
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
 
-    <Style Selector=":is(Button):not(.customContent):not(ToggleSwitch)">
+    <!-- Fluent spinner buttons contain PathIcons and use their own content presenter. -->
+    <Style Selector=":is(Button):not(.customContent):not(ToggleSwitch):not(RepeatButton)">
       <Setter Property="ContentTemplate" Value="{StaticResource CopyableCaption}"/>
     </Style>
     <Style Selector="ToggleSwitch">

@@ -49,6 +49,15 @@
               <views:CopyableTextBlock Text="Appearance" VerticalAlignment="Center"/>
             </StackPanel>
           </ListBoxItem>
+          <ListBoxItem x:Name="VoiceNav">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ThemeNavAppearance}">
+                <PathIcon Width="15" Height="15" Foreground="White"
+                          Data="M2,9 H6 L12,4 V20 L6,15 H2 Z M15,7 A7,7 0 0 1 15,17 L14,15 A5,5 0 0 0 14,9 Z M18,4 A11,11 0 0 1 18,20 L17,18 A9,9 0 0 0 17,6 Z"/>
+              </Border>
+              <views:CopyableTextBlock Text="Voice" VerticalAlignment="Center"/>
+            </StackPanel>
+          </ListBoxItem>
           <ListBoxItem x:Name="ToolsNav">
             <StackPanel Orientation="Horizontal" Spacing="10">
               <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ThemeNavTools}">
@@ -134,6 +143,24 @@
                 <views:CopyableTextBlock Text="Colors" FontWeight="SemiBold"/>
                 <views:CopyableTextBlock Classes="muted" Text="Click a color square to open the picker, or enter hex values such as #0E171F."/>
                 <StackPanel x:Name="ThemeColors" Spacing="5"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="VoicePanel" Spacing="12" IsVisible="False">
+            <views:CopyableTextBlock Text="Voice" FontSize="25" FontWeight="SemiBold"/>
+            <Border Classes="group">
+              <StackPanel Spacing="10">
+                <CheckBox x:Name="VoiceEnabled" Content="Read completed summaries aloud"/>
+                <views:CopyableTextBlock Classes="muted"
+                          Text="Glint reads summaries while the task window is collapsed. Each voice runs offline on your CPU after its first download."/>
+                <views:CopyableTextBlock Classes="field" Text="Voice model"/>
+                <ComboBox x:Name="VoiceModelBox" HorizontalAlignment="Left" MinWidth="190"
+                          AutomationProperties.Name="Voice model"/>
+                <views:CopyableTextBlock Classes="field" Text="Speech rate (%)"/>
+                <NumericUpDown x:Name="VoiceRate" Minimum="50" Maximum="200" Increment="5" Value="100"
+                               FormatString="0" HorizontalAlignment="Left" MinWidth="130"
+                               AutomationProperties.Name="Speech rate percent"/>
               </StackPanel>
             </Border>
           </StackPanel>
@@ -450,6 +477,23 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+            </Border>
+            <Border x:Name="GoogleServicesPanel" Classes="group">
+              <StackPanel Spacing="10">
+                <views:CopyableTextBlock Text="Google services" FontSize="17" FontWeight="SemiBold"/>
+                <views:CopyableTextBlock Text="Gmail" FontWeight="SemiBold"/>
+                <views:CopyableTextBlock Classes="muted"
+                          Text="Search and read emails with read-only access. Glint sends retrieved email text to your configured model."/>
+                <views:CopyableTextBlock x:Name="GoogleSetupInstructions" Classes="muted"
+                          Text="This build needs a Google Desktop app OAuth client. Import one to open Google sign-in."/>
+                <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
+                  <Button x:Name="GoogleConnectButton" Content="Connect Gmail" Click="OnConnectGmail"/>
+                  <Button x:Name="GoogleDisconnectButton" Content="Disconnect" Click="OnDisconnectGmail"/>
+                  <Button x:Name="GoogleCancelButton" Content="Cancel sign-in" Click="OnCancelGoogleSignIn" IsVisible="False"/>
+                  <Button x:Name="GoogleSetupGuideButton" Content="Personal setup guide" Click="OnGoogleSetupGuide"/>
+                </WrapPanel>
+                <views:CopyableTextBlock x:Name="GoogleStatus" Classes="muted" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
             </Border>
           </StackPanel>
         </Grid>

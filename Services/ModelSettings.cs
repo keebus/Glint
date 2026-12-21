@@ -26,6 +26,7 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
 
     public string[]? DisabledTools { get; init; }
     public AppearanceSettings? Appearance { get; init; }
+    public VoiceSettings? Voice { get; init; }
     public string? DexterUrl { get; init; }
     public string? DexterProtectedKey { get; init; }
 
@@ -35,7 +36,8 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
 
     internal IReadOnlyList<ToolSpec> CreateEnabledTools(PromptTimers? timers = null, Guid? origin = null)
     {
-        var tools = BuiltinTools.Create(timers, origin).Where(tool => IsToolEnabled(tool.Name)).ToList();
+        var tools = BuiltinTools.Create(timers, origin).Where(tool => IsToolEnabled(tool.Name) &&
+            (tool.Name != BuiltinTools.GmailToolName || GoogleAccount.IsConnected)).ToList();
         if (IsToolEnabled("computer") && IsToolEnabled(DexterClient.ToolName) &&
             DexterClient.TryParseUrl(DexterUrl, out var dexter))
             tools.Add(DexterClient.CreateTool(dexter, DexterProtectedKey));
@@ -114,6 +116,13 @@ internal sealed record ModelSettings(ModelProvider[] Providers, ConfiguredModel[
 
     private void Validate()
     {
+        if (Voice is { } voice)
+        {
+            if (voice.RatePercent is < 50 or > 200)
+                throw new InvalidDataException("Set the voice speech rate between 50 and 200 percent.");
+            if (!Enum.IsDefined(voice.Model))
+                throw new InvalidDataException("Choose a supported voice model.");
+        }
         if (DexterUrl is not null && !DexterClient.TryParseUrl(DexterUrl, out _))
             throw new InvalidDataException("Enter a Dexter ws:// or wss:// URL ending in /ws, without credentials, a query, or a fragment.");
         if (Providers is null || Models is null)

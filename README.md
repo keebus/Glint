@@ -1,6 +1,6 @@
 # Glint
 
-Glint is a tray and menu-bar agent for Windows and macOS. Press **Ctrl+Shift+H** from anywhere, give it a prompt, and watch the answer stream in a compact card at the top of your screen. Open the card to continue the conversation in the same window.
+Glint is a tray and menu-bar agent for Windows and macOS. Press **Ctrl+Alt+Shift+G** from anywhere, give it a prompt, and watch the answer stream in a compact card at the top of your screen. Open the card to continue the conversation in the same window.
 
 Use your own OpenAI-compatible model, either on your machine or through a hosted provider. Glint can work with files, run shell commands, search the web, and interact with your desktop. A separate CLI brings the same agent to scripts and terminals.
 
@@ -16,7 +16,7 @@ Download the ZIP for your platform and processor from [GitHub Releases](https://
 1. Open **Settings** from Glint’s tray or menu-bar icon.
 2. In **Providers**, add **Local**, **OpenRouter**, or a **Custom** OpenAI-compatible provider. Enter the API base URL, such as `http://127.0.0.1:8080/v1`, and an API key if the provider requires one.
 3. Select **Find models**, pick an ID, and choose **Add model**. If your provider does not list models, enter its exact API model ID in **Models**. Choose **Set as default** and **Save changes**.
-4. Press **Ctrl+Shift+H**, type a prompt, and press **Enter**.
+4. Press **Ctrl+Alt+Shift+G**, type a prompt, and press **Enter**.
 
 For a loopback provider, you can add a **Launch command** in Command Prompt syntax on Windows or zsh syntax on macOS. When Glint detects that the provider is offline, it asks before running the command, then waits for a successful response from the provider's `/models` route. The menu can also start the selected provider and stop a process Glint launched.
 
@@ -26,7 +26,7 @@ To start Glint automatically at sign-in, add a shortcut to `Glint.exe` in `shell
 
 | Shortcut or action | What it does |
 | --- | --- |
-| **Ctrl+Shift+H** | Open a fresh prompt from anywhere. |
+| **Ctrl+Alt+Shift+G** | Open a fresh prompt from anywhere. |
 | **Enter** / **Shift+Enter** | Send the prompt or insert a line break. Both composers grow as you type. |
 | **Ctrl+V** / **⌘V** | Paste clipboard text into the prompt, or attach a clipboard image. |
 | **Attach** | Pick image or text files. Click an attachment to remove it before sending. |
@@ -46,6 +46,10 @@ Both composers accept up to four attachments per message. Images can be PNG, JPE
 While a task is running, press **Enter** in the conversation to steer it before the next model turn. Press **Ctrl+Enter** or **Cmd+Enter** to queue a separate follow-up. Pending messages appear above the composer. Queued messages run in order, and you can remove one before it starts. A cancellation or failure pauses the queue. Use **Run next** to resume it.
 
 Open a run's action count in the conversation to see the tools Glint used, short results, and any failures or interrupted steps. Each run keeps its activity in the conversation, including after cancellation.
+
+In **Settings → Voice**, enable **Read completed summaries aloud**, choose a voice model, and set the speech rate. Darian Pico, Nano, Clear, and Kokoro run on the CPU. Glint reads the result summary when a task finishes with its window collapsed. When Glint asks the model to condense a longer reply, voice mode uses a short, conversational summary without punctuation or formatting. Opening or closing the card stops the audio. [Darian Voice](https://github.com/AustinAWay/Darian-Voice) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)
+
+Glint downloads the selected voice to its `voice` folder the first time it needs to speak. Pico needs about 128 KiB, Nano and Clear each need less than 1 MB, and Kokoro needs about 140–150 MB including its runtime. Later playback runs offline and keeps the synthesized audio in memory. [Kokoro CPU packages](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html)
 
 Glint compacts long conversations automatically, the way Codex and OpenCode do: when the context approaches the model's declared maximum size, older conversation is replaced by a summary written by the model (goal, progress and decisions, constraints, key files and data, next steps), and the most recent exchanges stay verbatim beside it so work continues seamlessly — including in the middle of a long tool-using or computer-use run. The size Glint compacts against is always a declared one: `--context-tokens` on the CLI, the per-model **Declared context** value in Settings → Models, an OpenCode `limit` for the automatic endpoint, `GLINT_CONTEXT_TOKENS`, or what the endpoint itself reports in its model metadata. If nothing declares a size, Glint does not guess one; it still compacts once and retries if the provider rejects a request as too long. Compaction changes only what the model sees — your on-screen conversation is untouched. Progress shows “Compacting context…” while it runs.
 
@@ -77,6 +81,16 @@ Open **Settings → Skills** to browse the root skills and preview your saved in
 
 Glint stores user skills as Markdown under `%APPDATA%\Glint\skills` on Windows and `~/Library/Application Support/Glint/skills` on macOS. On Windows with CUDA-enabled WSL, `Scripts\Start-Dexter.ps1` starts the local Dexter sidecar from a Glint checkout.
 
+## Google services
+
+Glint can search Gmail and read threads with the read-only `gmail` tool. In **Settings → Tools**, scroll to **Google services**, click **Connect Gmail**, and approve access in your browser. The desktop app and CLI share the connection. Ask Glint “Find Gmail threads from the last week about invoices and summarize the latest one.”
+
+If the button says **Import OAuth client**, this build needs a one-time setup. For your own Google account, use **Personal mode** in Google Cloud, enable the Gmail API, and download a **Desktop app** client JSON. Import it in Glint to open Google sign-in. [Personal mode](https://support.google.com/cloud/answer/15544987) · [Gmail API setup](https://developers.google.com/workspace/gmail/api/quickstart/go#set_up_your_environment)
+
+Use **Disconnect** to revoke access and remove the saved credentials. For an external project in Testing, Google expires the refresh token after seven days. Use **Reconnect Gmail** if authorization expires. [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+Glint protects credentials with Windows DPAPI or macOS Keychain. Glint sends retrieved email text to the configured model endpoint, and opt-in debug logs can record that text.
+
 ## Command line
 
 The CLI uses the same model settings and general-purpose agent tools. Scheduled prompts are available in the resident desktop app. Answers go to stdout and progress goes to stderr. On Windows, run `Glint.Cli.exe` from the extracted ZIP. On macOS, with the app installed in **Applications**, use `/Applications/Glint.app/Contents/MacOS/Glint.Cli`.
@@ -102,7 +116,7 @@ Use `--effort low|medium|high|xhigh|max` to select one of the model's five think
 | `GLINT_CONTEXT_TOKENS` | Declare the model's maximum context size for automatic compaction. |
 | `GLINT_DEXTER_API_KEY` | Supply a fallback bearer token when Dexter has no saved key. |
 | `GLINT_WORKDIR` | Set a default working directory. `--workdir` takes precedence. |
-| `GLINT_DATA_DIR` | Set an absolute directory for Glint settings, skills and memory. `GLINT_MEMORY` can override the memory file separately. |
+| `GLINT_DATA_DIR` | Set an absolute directory for Glint settings, Google connection, skills and memory. `GLINT_MEMORY` can override the memory file separately. |
 | `GLINT_DEBUG` / `GLINT_LOG` | Enable debug logs or choose the log path. |
 | `GLINT_SEARCH_PROVIDER` / `GLINT_SEARXNG_URL` | Select `duckduckgo` or `searxng` for web search. For SearXNG, use an instance with JSON search enabled. |
 
@@ -126,10 +140,12 @@ Each path takes 2–128 points. Glint holds the selected button for one path and
 
 ## Build from source
 
+To enable one-click Gmail sign-in, supply Glint's Desktop OAuth client JSON via the `GlintGoogleOAuthClientFile` build property. The release workflow reads its two clients from `GLINT_GOOGLE_OAUTH_WINDOWS_JSON` and `GLINT_GOOGLE_OAUTH_MACOS_JSON`. The JSON ships inside the app, so use a Desktop client registered for Glint in a Google Cloud project that enables Gmail and is approved for the requested scope. [Google verification requirements](https://support.google.com/cloud/answer/13464321)
+
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). On macOS, also install the Xcode command line tools.
 
-- **Windows.** Run `dotnet build -c Release -m:1`, then open `bin\Release\net10.0\Glint.exe`.
-- **macOS.** Run `dotnet build -c Release -m:1`, then run `./bin/Release/net10.0/Glint`. To produce a self-contained app bundle and ZIP, run `bash Mac/package.sh v0.3.0 osx-arm64` on Apple silicon or use `osx-x64` on an Intel Mac.
+- **Windows.** Install LLVM Clang and the Visual Studio C++ Build Tools with a Windows SDK to build the included Darian engine. Run `dotnet build -c Release -m:1`, then open `bin\Release\net10.0\Glint.exe`.
+- **macOS.** Run `dotnet build -c Release -m:1`, then run `./bin/Release/net10.0/Glint`. To produce a self-contained app bundle and ZIP, run `bash Mac/package.sh v0.4.0 osx-arm64` on Apple silicon or use `osx-x64` on an Intel Mac.
 
 ## Run the checks
 

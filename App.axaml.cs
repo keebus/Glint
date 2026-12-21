@@ -23,8 +23,6 @@ public partial class App : Application
     private readonly List<LocalProviderLauncher> _providerLaunchers = [];
     private LocalProviderLauncher? _localProvider => _connection?.Launcher;
     private TrayIcon? _trayIcon;
-    private NativeMenuItem? _startServerItem;
-    private NativeMenuItem? _stopServerItem;
     private DispatcherTimer? _serverTimer;
     private LocalProviderLauncher? _serverProbeInFlight;
 
@@ -80,21 +78,11 @@ public partial class App : Application
             desktop.Exit += (_, _) => { _hotkeys.Dispose(); _serverTimer?.Stop(); _timerPoll.Stop(); };
 
         if (!_hotkeys.Registered)
-            new SessionWindow().ShowSummary("Ctrl+Shift+H could not be registered. Open Glint from its menu.",
+            new SessionWindow().ShowSummary("Ctrl+Alt+Shift+G could not be registered. Open Glint from its menu.",
                 "Hotkey unavailable", warning: true);
 
         if (TrayIcon.GetIcons(this) is { Count: > 0 } icons)
-        {
             _trayIcon = icons[0];
-            // The XAML name generator only emits fields for StyledElement roots and
-            // Application is not one, so the server entries are picked out of the menu
-            // by their headers.
-            foreach (NativeMenuItem item in _trayIcon.Menu!.Items.OfType<NativeMenuItem>())
-            {
-                if (item.Header == "Start server") _startServerItem = item;
-                else if (item.Header == "Stop server") _stopServerItem = item;
-            }
-        }
         _serverTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _serverTimer.Tick += (_, _) => _ = ProbeServerAsync();
         try
@@ -107,7 +95,6 @@ public partial class App : Application
         catch (Exception ex) when (ModelSettings.IsReadError(ex))
         {
             // Opening a prompt will show Settings so the user can repair the configuration.
-            SetServerMenu(running: false);
         }
         _timerPoll.Tick += (_, _) => DispatchDuePrompt();
         _timerPoll.Start();
@@ -116,6 +103,7 @@ public partial class App : Application
     private void ApplySettings(ModelSettings settings, EndpointInfo endpoint)
     {
         GlintTheme.Apply(settings.Appearance);
+        if (settings.Voice != _settings.Voice) _compactSession?.CancelSummarySpeech();
         _settings = settings;
         ConfigureEndpoint(endpoint);
     }
@@ -130,7 +118,7 @@ public partial class App : Application
             _providerLaunchers.Add(launcher);
         }
         _connection = new ModelConnection(endpoint, new LlmClient(endpoint), launcher);
-        SetServerMenu(running: false);
+        SetServerTooltip(running: false);
         if (_localProvider is null) _serverTimer?.Stop();
         else
         {
@@ -194,11 +182,7 @@ public partial class App : Application
             desktop.Shutdown();
     }
 
-    private void OnTrayStartServer(object? sender, EventArgs e) => _ = StartServerAsync();
-
-    private void OnTrayStopServer(object? sender, EventArgs e) => _ = StopServerAsync();
-
-    /// <summary>Refreshes the tray menu's server entries and tooltip from the real state.</summary>
+    /// <summary>Refreshes the tray tooltip from the selected provider's availability.</summary>
     private async Task ProbeServerAsync()
     {
         var provider = _localProvider;
@@ -207,7 +191,7 @@ public partial class App : Application
         try
         {
             bool running = await provider.IsReachableAsync(CancellationToken.None);
-            if (ReferenceEquals(_localProvider, provider)) SetServerMenu(running);
+            if (ReferenceEquals(_localProvider, provider)) SetServerTooltip(running);
         }
         finally
         {
@@ -215,41 +199,11 @@ public partial class App : Application
         }
     }
 
-    private void SetServerMenu(bool running)
+    private void SetServerTooltip(bool running)
     {
-        if (_startServerItem is not null) _startServerItem.IsVisible = !running && _localProvider is { IsStarting: false };
-        if (_stopServerItem is not null) _stopServerItem.IsVisible = _localProvider is { IsStarting: false, CanStop: true };
         if (_trayIcon is not null)
             _trayIcon.ToolTipText = running && _localProvider is { } provider
                 ? $"Glint — {Strings.Trunc(provider.Name, 64)} is online" : "Glint";
-    }
-
-    private async Task StartServerAsync()
-    {
-        if (_localProvider is not { } provider) return;
-        try
-        {
-            await provider.StartAndWaitAsync(CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            new SessionWindow().ShowSummary(ex.Message, provider.Name, warning: true);
-        }
-        await ProbeServerAsync();
-    }
-
-    private async Task StopServerAsync()
-    {
-        if (_localProvider is not { } provider) return;
-        try
-        {
-            await provider.StopAsync();
-        }
-        catch (Exception ex)
-        {
-            new SessionWindow().ShowSummary(ex.Message, provider.Name, warning: true);
-        }
-        await ProbeServerAsync();
     }
 
     private void ShowNewPrompt()

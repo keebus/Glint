@@ -113,6 +113,7 @@ public static partial class BuiltinTools
             Forget(),
             CreateSkill(),
             DeleteSkill(),
+            Gmail(),
             .. (timers is null ? [] : new[] { SchedulePrompt(timers, origin), ListTimers(timers), CancelTimer(timers) }),
         ];
     }

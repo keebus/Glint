@@ -219,7 +219,7 @@ internal static class NativeMethods
     public const uint MOD_WIN = 0x0008;
     public const uint MOD_NOREPEAT = 0x4000;
 
-    public const uint VK_H = 0x48;
+    public const uint VK_G = 0x47;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MSG

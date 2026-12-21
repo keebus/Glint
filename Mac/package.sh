@@ -35,8 +35,14 @@ publish="$stage/publish"
 publish_args=(-c Release -r "$rid" --self-contained true -m:1 -p:PublishSingleFile=true -p:DebugType=none -o "$publish")
 dotnet publish Glint.Cli/Glint.Cli.csproj "${publish_args[@]}"
 dotnet publish Glint.csproj "${publish_args[@]}" --no-restore
+voice_helpers=(Glint.Darian Glint.Darian.Nano Glint.Darian.Clear Glint.Kokoro)
 cp "$publish/Glint" "$publish/Glint.Cli" "$publish/"*.dylib "$bin/"
-for binary in Glint Glint.Cli libGlintMac.dylib; do
+for binary in "${voice_helpers[@]}"; do
+    cp "$publish/$binary" "$bin/"
+    codesign --force --sign - --timestamp=none "$bin/$binary"
+done
+cp -R "$publish/Darian" "$publish/Kokoro" "$contents/Resources/"
+for binary in Glint Glint.Cli libGlintMac.dylib "${voice_helpers[@]}"; do
     xcrun lipo "$bin/$binary" -verify_arch "$arch"
 done
 find "$bin" -type f -name '*.dylib' -exec codesign --force --sign - --timestamp=none {} \;

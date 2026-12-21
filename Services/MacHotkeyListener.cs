@@ -47,9 +47,10 @@ internal sealed class MacHotkeyListener : IHotkeyListener
         if (InstallEventHandler(target, _callback, 1, in type, IntPtr.Zero, out _handler) != 0)
             return;
 
-        const uint keyH = 4;
-        const uint controlShift = (1 << 12) | (1 << 9);
-        if (RegisterEventHotKey(keyH, controlShift, new EventType(0x474C4E54, 1), target, 0, out _hotkey) != 0)
+        const uint keyG = 5;
+        // Cmd+Ctrl+Shift+G (Carbon modifier bits: cmd 1<<20, ctrl 1<<12, shift 1<<9).
+        const uint cmdControlShift = (1 << 20) | (1 << 12) | (1 << 9);
+        if (RegisterEventHotKey(keyG, cmdControlShift, new EventType(0x474C4E54, 1), target, 0, out _hotkey) != 0)
             Dispose();
     }
 

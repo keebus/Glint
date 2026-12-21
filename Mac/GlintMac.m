@@ -16,6 +16,21 @@ typedef struct {
 static char *Message(NSString *text) { return strdup(text.UTF8String); }
 void GlintFree(void *memory) { free(memory); }
 
+static NSSound *voiceSound;
+
+void GlintStopVoice(void) {
+    [voiceSound stop];
+    voiceSound = nil;
+}
+
+int GlintPlayVoice(const void *wave, int length) {
+    GlintStopVoice();
+    voiceSound = [[NSSound alloc] initWithData:[NSData dataWithBytes:wave length:length]];
+    if ([voiceSound play]) return 1;
+    voiceSound = nil;
+    return 0;
+}
+
 static NSArray<NSDictionary *> *VisibleWindows(void) {
     CFArrayRef info = CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);

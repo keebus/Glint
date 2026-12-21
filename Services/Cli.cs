@@ -206,7 +206,7 @@ public static class Cli
             Glint — quick-run agent (resident app)
 
             Usage:
-              {GuiExecutableName}                     start the resident agent (hotkey Ctrl+Shift+H)
+              {GuiExecutableName}                     start the resident agent (hotkey Ctrl+Alt+Shift+G)
               {GuiExecutableName} <directory>         start with <directory> as the agent workdir
               {GuiExecutableName} --debug             start with debug session logging enabled
 

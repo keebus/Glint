@@ -95,6 +95,7 @@ public partial class RunView : UserControl
 
     public void ShowSummary(string text, string label)
     {
+        SetVoiceStatus(null);
         _summarySelection.Clear();
         SummaryHost.Children.Clear();
         SummaryLabel.Text = label;
@@ -108,6 +109,17 @@ public partial class RunView : UserControl
             if (control == this) break;
         }
     }
+
+    internal void SetVoiceStatus(string? text, string? detail = null)
+    {
+        VoiceStatus.Text = text;
+        ToolTip.SetTip(VoiceStatus, detail);
+        VoiceStatus.IsVisible = text is not null;
+    }
+
+    internal static string SpeechText(string summary) =>
+        string.Join(" ", MarkdownRenderer.Render(summary, SummaryStyle).GetVisualDescendants()
+            .OfType<MarkdownRenderer.MarkdownTextBlock>().Select(block => block.PlainText));
 
     internal bool SummaryFits(string text, string label, Size cardSize)
     {

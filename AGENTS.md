@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Glint — a tiny always-resident Windows and macOS agent tool (C# / .NET 10 / Avalonia 11.3.23).
-Hotkey **Ctrl+Shift+H** opens a centered prompt bar; the agent runs the prompt against a
+Hotkey **Ctrl+Alt+Shift+G** opens a centered prompt bar; the agent runs the prompt against a
 local OpenAI-compatible endpoint with real tools; a top window shows progress, then becomes
 a summary card; clicking it opens the session window where the conversation can continue.
 
@@ -23,7 +23,7 @@ a summary card; clicking it opens the session window where the conversation can 
   runner, and history for each session. `App.Scheduling.cs` admits one prompt run at a
   time and dispatches due timers when the desktop runner is free.
 - `Windows/SessionWindow` — one window per session. It animates position and height
-  and fades between its views. Ctrl+Shift+H starts at center, submit docks it at the
+  and fades between its views. Ctrl+Alt+Shift+G starts at center, submit docks it at the
   top, and opening the conversation expands it. Local provider startup confirmation is inline.
   The window honors the Windows animation setting and stays excluded from captures.
 - `Windows/PromptView` — initial composer (Enter runs, Shift+Enter inserts a line
@@ -50,7 +50,7 @@ a summary card; clicking it opens the session window where the conversation can 
   (`WS_EX_NOACTIVATE` + `SW_SHOWNOACTIVATE`), out of taskbar/Alt-Tab, excluded from captures.
   Shown by `App` while a run owns desktop access, from its first `computer` tool call
   until the run ends or its session closes.
-- `Services/HotkeyListener.cs` — `RegisterHotKey` Ctrl+Shift+H on a dedicated thread;
+- `Services/HotkeyListener.cs` — `RegisterHotKey` Ctrl+Alt+Shift+G on a dedicated thread;
   the same thread hosts a `WH_KEYBOARD_LL` hook: while the computer-use frame is up,
   a real-keyboard Esc fires `EscapePressed` and is swallowed (injected keys pass
   through untouched).
@@ -251,7 +251,7 @@ ScreenCaptureKit, input uses Core Graphics, and both share the desktop's logical
 
 ## Product rules (do not regress)
 
-- **One compact session at a time**: Ctrl+Shift+H dismisses an open prompt or replaces
+- **One compact session at a time**: Ctrl+Alt+Shift+G dismisses an open prompt or replaces
   a top card with a fresh prompt. Expanded conversations stay open and can each run
   follow-ups with their own history.
 - **Closing a session** through idle Esc, prompt click-away, top-card right-click, ✕, or

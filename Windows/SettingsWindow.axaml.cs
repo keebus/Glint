@@ -9,6 +9,13 @@ namespace Glint.Windows;
 
 internal partial class SettingsWindow : Window
 {
+    private static readonly VoiceChoice[] VoiceChoices =
+    [
+        new(VoiceModel.DarianPico, "Darian Pico"),
+        new(VoiceModel.DarianNano, "Darian Nano"),
+        new(VoiceModel.DarianClear, "Darian Clear"),
+        new(VoiceModel.Kokoro, "Kokoro (about 140–150 MB)"),
+    ];
     private readonly ObservableCollection<ProviderDraft> _providers = [];
     private readonly ObservableCollection<ModelDraft> _models = [];
     private readonly ToolDraft[] _tools;
@@ -27,15 +34,22 @@ internal partial class SettingsWindow : Window
         InitializeComponent();
         Opened += (_, _) => this.ExcludeFromCapture();
         Closed += (_, _) => ClearModelLookup();
+        Closed += (_, _) => _googleOperation?.Cancel();
+        RefreshGoogleConnection();
         ProviderList.ItemsSource = _providers;
         ModelList.ItemsSource = _models;
         ModelProviderBox.ItemsSource = _providers;
+        VoiceModelBox.ItemsSource = VoiceChoices;
         AppearanceSettings? appearance = null;
 
         try
         {
             var settings = ModelSettings.Load(_settingsPath);
             appearance = settings.Appearance;
+            var voice = settings.Voice ?? VoiceSettings.Default;
+            VoiceEnabled.IsChecked = voice.Enabled;
+            VoiceRate.Value = voice.RatePercent;
+            VoiceModelBox.SelectedItem = VoiceChoices.Single(choice => choice.Model == voice.Model);
             LoadSpecialistSettings(settings);
             foreach (var tool in _tools) tool.IsEnabled = settings.IsToolEnabled(tool.Name);
             foreach (var provider in settings.Providers) _providers.Add(new ProviderDraft(provider));
@@ -64,10 +78,11 @@ internal partial class SettingsWindow : Window
 
     private void OnPanelChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (AppearancePanel is null || ProvidersPanel is null || ModelsPanel is null ||
+        if (AppearancePanel is null || VoicePanel is null || ProvidersPanel is null || ModelsPanel is null ||
             ToolsPanel is null || SpecialistsPanel is null || SkillsPanel is null || PanelScroll is null) return;
         var selected = Navigation.SelectedItem;
         AppearancePanel.IsVisible = selected is null || selected == AppearanceNav;
+        VoicePanel.IsVisible = selected == VoiceNav;
         ToolsPanel.IsVisible = selected == ToolsNav;
         ProvidersPanel.IsVisible = selected == ProvidersNav;
         ModelsPanel.IsVisible = selected == ModelsNav;
@@ -226,6 +241,9 @@ internal partial class SettingsWindow : Window
             {
                 DisabledTools = ReadDisabledTools(previous),
                 Appearance = appearance,
+                Voice = new(VoiceEnabled.IsChecked == true,
+                    decimal.ToInt32(VoiceRate.Value ?? VoiceSettings.Default.RatePercent),
+                    (VoiceModelBox.SelectedItem as VoiceChoice)?.Model ?? VoiceSettings.Default.Model),
                 DexterUrl = dexterUrl,
                 DexterProtectedKey = SaveDexterKey(newKeys),
             };
@@ -264,6 +282,11 @@ internal partial class SettingsWindow : Window
         public string Name => tool.Name;
         public string Description => tool.Description;
         public bool IsEnabled { get; set; } = true;
+    }
+
+    private sealed record VoiceChoice(VoiceModel Model, string Label)
+    {
+        public override string ToString() => Label;
     }
 
     private abstract class Draft(string name) : INotifyPropertyChanged

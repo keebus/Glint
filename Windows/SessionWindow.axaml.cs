@@ -161,13 +161,11 @@ public partial class SessionWindow : Window
         }, handledEventsToo: true);
         ConversationPane.Header.DoubleTapped += (_, e) =>
         {
-            if (_target != View.Conversation || _motion.IsEnabled ||
-                e.Source is not Visual source ||
+            if (e.Source is not Visual source ||
                 source.GetSelfAndVisualAncestors().Any(visual => visual is Button))
                 return;
 
-            e.Handled = true;
-            DockRequested?.Invoke();
+            RequestDock(e);
         };
         Surface.Tapped += (_, e) =>
         {
@@ -260,6 +258,8 @@ public partial class SessionWindow : Window
         ShowView(View.Summary);
     }
 
+    internal void SetVoiceStatus(string? text, string? detail = null) => SummaryPane.SetVoiceStatus(text, detail);
+
     internal void ShowConversation(string prompt, IReadOnlyList<TranscriptExchange> transcript,
         RunActivity? activity)
     {
@@ -338,6 +338,14 @@ public partial class SessionWindow : Window
         else OpenRequested?.Invoke();
     }
 
+    private void RequestDock(RoutedEventArgs e)
+    {
+        if (_target != View.Conversation || _motion.IsEnabled) return;
+
+        e.Handled = true;
+        DockRequested?.Invoke();
+    }
+
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
@@ -351,6 +359,10 @@ public partial class SessionWindow : Window
         {
             e.Handled = true;
             switchModel();
+        }
+        else if (e.Key == Key.H && e.KeyModifiers == KeyModifiers.Control)
+        {
+            RequestDock(e);
         }
         else if (e.Key == Key.N &&
                  e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) &&

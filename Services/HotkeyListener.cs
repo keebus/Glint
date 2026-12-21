@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Glint.Services;
 
 /// <summary>
-/// Registers a global hotkey (Ctrl+Shift+H) on a dedicated thread using a
+/// Registers a global hotkey (Ctrl+Alt+Shift+G) on a dedicated thread using a
 /// message-only window, and hosts a low-level keyboard hook on the same
 /// thread for the computer-use Esc interrupt. Fires <see cref="Pressed"/> /
 /// <see cref="EscapePressed"/> on the listener thread; callers should marshal
@@ -86,8 +86,8 @@ public sealed class HotkeyListener : IHotkeyListener
         if (_hwnd != IntPtr.Zero)
             Registered = NativeMethods.RegisterHotKey(
                 _hwnd, HotkeyId,
-                NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT | NativeMethods.MOD_NOREPEAT,
-                NativeMethods.VK_H);
+                NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT | NativeMethods.MOD_NOREPEAT,
+                NativeMethods.VK_G);
 
         _registered.Set();
 

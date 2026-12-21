@@ -10,7 +10,7 @@
     <AssemblyName>Glint</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Description>Glint — quick-run agent for Windows and macOS</Description>
     <!-- Avoid walking downloaded tools, published builds and nested projects. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;Glint.Cli/**;Glint.Tests/**</DefaultItemExcludes>
@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Glint.Tests" />
+    <EmbeddedResource Include="$(GlintGoogleOAuthClientFile)" LogicalName="Glint.GoogleOAuthClient.json"
+                      Condition="'$(GlintGoogleOAuthClientFile)' != ''" />
   </ItemGroup>
 
   <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
@@ -38,6 +40,52 @@
           Inputs="Mac/GlintMac.m;Glint.csproj" Outputs="$(MacLibrary)">
     <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(MacLibrary)'))" />
     <Exec Command="xcrun clang -O2 -dynamiclib -fobjc-arc -mmacosx-version-min=14.0 -framework AppKit -framework ApplicationServices -framework ImageIO -framework QuartzCore -framework ScreenCaptureKit -o &quot;$(MacLibrary)&quot; Mac/GlintMac.m" />
+  </Target>
+
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <VoiceExecutableExtension>.exe</VoiceExecutableExtension>
+    <DarianCompiler Condition="'$(DarianCompiler)' == '' and Exists('$(ProgramW6432)/LLVM/bin/clang++.exe')">"$(ProgramW6432)/LLVM/bin/clang++.exe"</DarianCompiler>
+    <DarianCompiler Condition="'$(DarianCompiler)' == ''">clang++.exe</DarianCompiler>
+    <DarianFlags>-D_CRT_SECURE_NO_WARNINGS -fms-runtime-lib=static</DarianFlags>
+    <DarianFlags Condition="'$(RuntimeIdentifier)' == 'win-arm64'">$(DarianFlags) --target=aarch64-pc-windows-msvc</DarianFlags>
+    <DarianFlags Condition="'$(RuntimeIdentifier)' == 'win-x64'">$(DarianFlags) --target=x86_64-pc-windows-msvc</DarianFlags>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <DarianCompiler Condition="'$(DarianCompiler)' == ''">xcrun clang++</DarianCompiler>
+    <DarianFlags>-mmacosx-version-min=14.0</DarianFlags>
+    <DarianFlags Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">$(DarianFlags) -arch arm64</DarianFlags>
+    <DarianFlags Condition="'$(RuntimeIdentifier)' == 'osx-x64'">$(DarianFlags) -arch x86_64</DarianFlags>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(DarianCompiler)' != ''">
+    <VoiceOutput>$(BaseIntermediateOutputPath)voice/$(Configuration)/$(RuntimeIdentifier)/</VoiceOutput>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(VoiceOutput)' != ''">
+    <DarianVoice Include="pico" Executable="Glint.Darian" />
+    <DarianVoice Include="nano" Executable="Glint.Darian.Nano" />
+    <DarianVoice Include="clear" Executable="Glint.Darian.Clear" />
+    <DarianSource Include="Native/Darian/**/*.cpp;Native/Darian/**/*.h" />
+    <KokoroSource Include="Native/Kokoro/**/*.cpp;Native/Kokoro/**/*.h" />
+    <None Include="@(DarianVoice->'$(VoiceOutput)%(Executable)$(VoiceExecutableExtension)');$(VoiceOutput)Glint.Kokoro$(VoiceExecutableExtension)"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Update="Native/Darian/upstream/LICENSE;Native/Darian/upstream/CMUDICT-LICENSE"
+          Link="Darian/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Update="Native/Kokoro/SHERPA-LICENSE"
+          Link="Kokoro/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <Target Name="CompileDarian" BeforeTargets="PrepareForBuild" Condition="'$(VoiceOutput)' != ''"
+          Inputs="@(DarianSource);Native/VoiceWave.h;Glint.csproj"
+          Outputs="@(DarianVoice->'$(VoiceOutput)%(Executable)$(VoiceExecutableExtension)')">
+    <MakeDir Directories="$(VoiceOutput)" />
+    <Exec Command="$(DarianCompiler) -std=c++17 -O3 -ffast-math $(DarianFlags) -DGLINT_DARIAN_%(DarianVoice.Identity) -I Native/Darian Native/Darian/main.cpp -o &quot;$(VoiceOutput)%(DarianVoice.Executable)$(VoiceExecutableExtension)&quot;" />
+  </Target>
+  <Target Name="CompileKokoro" BeforeTargets="PrepareForBuild" Condition="'$(VoiceOutput)' != ''"
+          Inputs="@(KokoroSource);Native/VoiceWave.h;Glint.csproj"
+          Outputs="$(VoiceOutput)Glint.Kokoro$(VoiceExecutableExtension)">
+    <MakeDir Directories="$(VoiceOutput)" />
+    <Exec Command="$(DarianCompiler) -std=c++17 -O2 $(DarianFlags) Native/Kokoro/main.cpp -o &quot;$(VoiceOutput)Glint.Kokoro$(VoiceExecutableExtension)&quot;" />
   </Target>
 
 </Project>

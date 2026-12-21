@@ -32,6 +32,10 @@ try
     Check((await Run("list_directory", new { })).Text.Contains("note.txt"), "default directory");
     Check((await Run("read_file", new { path = file, offset = 2 })).Text.EndsWith("second\nlast"), "offset without limit");
     Check((await Run("read_file", new { path = file, limit = 1 })).Text.EndsWith("2 more lines]"), "bounded line range");
+    Check(!ModelSettings.Empty.CreateEnabledTools().Any(tool => tool.Name == "gmail") &&
+        (await Run("gmail", new { action = "read_thread", thread_id = "../profile" })).IsError,
+        "Gmail requires a connection and rejects invalid thread IDs");
+    await GoogleChecks.RunAsync(Check);
     Check((await Run("edit_file", new { path = file, old_string = "first" })).IsError, "missing replacement cannot delete text");
     var edit = await Run("edit_file", new { path = file, old_string = "first\nsecond", new_string = "one\ntwo" });
     Check(!edit.IsError && File.ReadAllText(file) == "one\r\ntwo\r\nlast\r\n" &&
